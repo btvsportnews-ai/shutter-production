@@ -65,6 +65,11 @@ export default function DocumentEditor() {
           if (proj) {
             const p = await q(supabase.from('projects').select('*').eq('id', proj).single());
             d.project_id = p.id;
+            // عرض سعر أو فاتورة جديدة من المشروع: يبدأ بقيمة المشروع حتى تتطابق القيمتان
+            if (!from && (type === 'PQ' || type === 'INV')) {
+              const v = canView('finance') ? await q(supabase.from('project_values').select('agreed_value').eq('project_id', p.id).maybeSingle()) : null;
+              d.items = [{ ...emptyItem(), title: p.name, details: p.description || '', unit_price: v && Number(v.agreed_value) > 0 ? String(Number(v.agreed_value)) : '' }];
+            }
             if (p.client_id) {
               const c = await q(supabase.from('clients').select('*').eq('id', p.client_id).maybeSingle());
               if (c) Object.assign(d, { client_id: c.id, client_name: c.name, client_country: c.country || '', client_city: c.city || '' });

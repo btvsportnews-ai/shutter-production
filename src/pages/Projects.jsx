@@ -39,7 +39,7 @@ export function ProjectForm({ project, value, clientId, onClose, onSaved }) {
         <Field label="تاريخ الطلب"><input type="date" value={f.request_date || ''} onChange={set('request_date')} /></Field>
         <Field label="تاريخ التنفيذ"><input type="date" value={f.execution_date || ''} onChange={set('execution_date')} /></Field>
         <Field label="الحالة"><select value={f.status} onChange={set('status')}>{Object.entries(PROJECT_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-        {canView('finance') && <Field label="القيمة المتفق عليها (د.ب)"><input value={val} onChange={(e) => setVal(e.target.value)} inputMode="decimal" dir="ltr" disabled={!canEdit('finance')} /></Field>}
+        {canView('finance') && <Field label="القيمة المتفق عليها (د.ب)" hint="تتحدّث تلقائياً لتطابق آخر عرض سعر وفواتير المشروع"><input value={val} onChange={(e) => setVal(e.target.value)} inputMode="decimal" dir="ltr" disabled={!canEdit('finance')} /></Field>}
         <Field label="وصف تفصيلي للعمل المطلوب" full><textarea value={f.description || ''} onChange={set('description')} rows={4} /></Field>
         <Field label="ملاحظات" full><textarea value={f.notes || ''} onChange={set('notes')} /></Field>
       </div>

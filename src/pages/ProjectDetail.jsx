@@ -207,12 +207,12 @@ function ProjectFinance({ project, fin, docs, reload }) {
             <R l="إجمالي قيمة المشروع" v={fin.agreed_value} />
             <R l="إجمالي التكاليف" v={fin.total_costs} />
             <R l="صافي الربح المتوقع" v={fin.expected_profit} tot />
-            <R l="صافي الربح الفعلي (الفواتير − التكاليف)" v={fin.actual_profit} tot />
+            <R l="صافي الربح الفعلي (المحصّل − التكاليف)" v={fin.actual_profit} tot />
             <R l="النقد المستلم" v={fin.collected} />
             <R l="النقد المدفوع" v={fin.cash_out} />
             <R l="صافي التدفق النقدي" v={fin.net_cash_flow} tot />
           </tbody></table>
-          <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>الربح المحاسبي يحسب الفواتير والتكاليف المستحقة، أما التدفق النقدي فيحسب ما دخل وخرج فعلاً. المبلغ غير المحصّل لا يُحتسب نقداً مستلماً.</p>
+          <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>الربح الفعلي لا يُحتسب إلا من المبالغ المحصّلة، حتى لو صدرت فاتورة. التكاليف تشمل أجور المتعاونين المتفق عليها كاملة. أما التدفق النقدي فيحسب ما دخل وخرج فعلاً.</p>
         </div>
       </div>
 

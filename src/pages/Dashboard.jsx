@@ -62,12 +62,12 @@ function Body({ d, fin, year, setYear }) {
         <div className="stats">
           <Stat label="إجمالي الإيرادات (الفواتير)" value={invoiced} money tone="dark" hint="الإيراد المحاسبي" />
           <Stat label="إجمالي المصروفات والتكاليف" value={costs} money tone="bad" hint="تشمل أجور المتعاونين المستحقة" />
-          <Stat label="صافي الربح" value={invoiced - costs} money tone="ok" hint="الفواتير − التكاليف" />
+          <Stat label="صافي الربح" value={collected - costs} money tone="ok" hint="المحصّل فعلاً − التكاليف (غير المحصّل لا يُحسب ربحاً)" />
           <Stat label="المحصّل فعلياً" value={collected} money tone="gold" hint="من سندات القبض" />
           <Stat label="المتبقي على العملاء" value={sum(d.pf, 'receivable')} money tone="info" hint={`منها ${money(outstandingInv)} د.ب فواتير غير محصلة`} />
-          <Stat label="مستحقات المتعاونين" value={sum(d.pf, 'collaborator_due')} money tone="bad" hint="المتبقي لم يُدفع (يشمل قيد الدفع)" />
+          <Stat label="المبالغ غير المدفوعة للمتعاونين" value={sum(d.pf, 'collaborator_due') - sum(d.pf, 'collaborator_pending')} money tone="bad" hint={`لم تُدفع ولم تُسجَّل قيد الدفع — الإجمالي غير المصروف ${money(sum(d.pf, 'collaborator_due'))}`} />
           <Stat label="مبالغ معلّقة للمتعاونين" value={sum(d.pf, 'collaborator_pending')} money tone="gold" hint="مسجّلة «قيد الدفع» ولم تُصرف بعد" />
-          <Stat label="الإيرادات بعد خصم أجور المتعاونين" value={invoiced - sum(d.pf, 'collaborator_fees')} money tone="ok" hint={`الفواتير ${money(invoiced)} − أجور المتعاونين ${money(sum(d.pf, 'collaborator_fees'))}`} />
+          <Stat label="المحصّل بعد خصم أجور المتعاونين" value={collected - sum(d.pf, 'collaborator_fees')} money tone="ok" hint={`المحصّل ${money(collected)} − أجور المتعاونين ${money(sum(d.pf, 'collaborator_fees'))}`} />
         </div>
       )}
 
