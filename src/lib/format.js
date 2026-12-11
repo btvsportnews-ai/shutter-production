@@ -44,6 +44,7 @@ export const PROJECT_STATUS = {
 export const EXPENSE_CATS = {
   collaborator_fee: 'أجور متعاونين', equipment_rental: 'إيجار معدات', transport: 'مواصلات', operational: 'مصروفات تشغيلية', other: 'مصروفات أخرى',
 };
+export const EXPENSE_STATUS = { paid: 'مدفوع', pending: 'قيد الدفع' };
 export const PAY_METHODS = { cash: 'نقداً', bank_transfer: 'تحويل بنكي', cheque: 'شيك', card: 'بطاقة', benefitpay: 'BenefitPay' };
 export const PAY_METHODS_EN = { cash: 'Cash', bank_transfer: 'Bank Transfer', cheque: 'Cheque', card: 'Card', benefitpay: 'BenefitPay' };
 export const PAY_TYPES = { advance: 'دفعة مقدمة', partial: 'دفعة جزئية', final: 'دفعة نهائية' };

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../lib/auth';
 import { supabase, q, uploadFile, openFile, removeFile } from '../lib/supabase';
 import { Page, Loader, useLoad, Table, Modal, Field, useRun, Badge, Tabs, ConfirmButton, Stat } from '../components/ui';
-import { PROJECT_STATUS, SERVICE_TYPES, DOC_TYPES, DOC_STATUS, EXPENSE_CATS, PAY_TYPES, PAY_METHODS, money, uiDate, num } from '../lib/format';
+import { PROJECT_STATUS, SERVICE_TYPES, DOC_TYPES, DOC_STATUS, EXPENSE_CATS, EXPENSE_STATUS, PAY_TYPES, PAY_METHODS, money, uiDate, num } from '../lib/format';
 import { ProjectForm, statusTone } from './Projects';
 import { ExpenseForm } from './Receipts';
 
@@ -37,7 +37,7 @@ export default function ProjectDetail() {
             {canEdit('projects') && <button className="btn" onClick={() => setEdit(true)}>تعديل</button>}
             {canEdit('projects') && <ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('projects').delete().eq('id', id)); nav('/projects'); }, 'تم حذف المشروع.')} />}
           </>}>
-          <Tabs value={tab} onChange={setTab} tabs={[
+          <Tabs value={tab} onChange={(v) => { setTab(v); if (v === 'finance' || v === 'overview' || v === 'docs') st.reload(); }} tabs={[
             ['overview', 'نظرة عامة'],
             canView('collaborators') && ['team', 'فريق العمل'],
             canView('finance') && ['finance', 'المالية'],
@@ -94,16 +94,30 @@ export default function ProjectDetail() {
 }
 
 function Team({ projectId }) {
-  const { canEdit } = useApp();
+  const { canEdit, canView } = useApp();
   const [adding, setAdding] = useState(null);
+  const [pay, setPay] = useState(null);
+  const money_ = canView('expenses') || canView('finance');
   const [run, busy] = useRun();
   const st = useLoad(async () => {
     const [rows, cs] = await Promise.all([
       q(supabase.from('project_collaborators').select('*').eq('project_id', projectId).order('created_at')),
       q(supabase.from('collaborators').select('*').order('name')),
     ]);
+    const ex = money_ ? await q(supabase.from('expenses').select('collaborator_id,amount,status').eq('project_id', projectId).eq('category', 'collaborator_fee')) : [];
     const cm = Object.fromEntries(cs.map((c) => [c.id, c]));
-    return { rows: rows.map((r) => ({ ...r, c: cm[r.collaborator_id] })), cs };
+    // الدفعات توزّع على صفوف المتعاون بالترتيب (لو أُضيف المتعاون أكثر من مرة)
+    const left = {};
+    for (const e of ex) { const k = e.collaborator_id; left[k] = left[k] || { paid: 0, pending: 0 }; left[k][e.status === 'pending' ? 'pending' : 'paid'] += Number(e.amount); }
+    const out = rows.map((r) => {
+      const L = left[r.collaborator_id] || { paid: 0, pending: 0 };
+      const paid = Math.min(Number(r.fee), L.paid); L.paid -= paid;
+      const pending = Math.min(Number(r.fee) - paid, L.pending); L.pending -= pending;
+      return { ...r, c: cm[r.collaborator_id], paid, pending, remaining: Number(r.fee) - paid - pending };
+    });
+    // أي دفعات زائدة تُضاف لآخر صف للمتعاون حتى لا تختفي
+    for (const r of [...out].reverse()) { const L = left[r.collaborator_id]; if (L && (L.paid || L.pending)) { r.paid += L.paid; r.pending += L.pending; r.remaining -= L.paid + L.pending; L.paid = L.pending = 0; } }
+    return { rows: out, cs };
   }, [projectId]);
   const save = () => run(async () => {
     if (!adding.collaborator_id) throw new Error('اختر المتعاون.');
@@ -123,9 +137,14 @@ function Team({ projectId }) {
           { k: 'k', l: 'النوع', r: (r) => (r.c?.kind === 'staff' ? 'طاقم' : 'متعاون') },
           { k: 'role', l: 'الدور في المشروع', r: (r) => r.role || r.c?.specialty || '—' },
           { k: 'fee', l: 'الأجر المتفق عليه', num: true, r: (r) => money(r.fee) },
+          money_ && { k: 'paid', l: 'مدفوع', num: true, r: (r) => money(r.paid) },
+          money_ && { k: 'pending', l: 'قيد الدفع', num: true, r: (r) => (r.pending ? <Badge tone="warn">{money(r.pending)}</Badge> : '0') },
+          money_ && { k: 'remaining', l: 'المتبقي', num: true, r: (r) => <b className="num">{money(r.remaining)}</b> },
+          canEdit('expenses') && { k: 'p', l: '', r: (r) => <button className="btn sm dark" onClick={() => setPay({ category: 'collaborator_fee', collaborator_id: r.collaborator_id, project_id: projectId, payee: r.c?.name || '', amount: r.remaining > 0 ? String(r.remaining) : '', status: 'pending', description: r.role ? `أجر ${r.role}` : '' })}>دفعة</button> },
           canEdit('collaborators') && { k: 'a', l: '', r: (r) => <span className="row"><button className="btn sm" onClick={() => setAdding(r)}>تعديل</button><ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('project_collaborators').delete().eq('id', r.id)); st.reload(); })}>إزالة</ConfirmButton></span> },
-        ].filter(Boolean)} foot={{ fee: money(total) }} />}
+        ].filter(Boolean)} foot={{ fee: money(total), paid: money((st.data?.rows || []).reduce((a, r) => a + r.paid, 0)), pending: money((st.data?.rows || []).reduce((a, r) => a + r.pending, 0)), remaining: money((st.data?.rows || []).reduce((a, r) => a + r.remaining, 0)) }} />}
       </Loader>
+      {pay && <ExpenseForm defaults={pay} onClose={() => setPay(null)} onSaved={() => { setPay(null); st.reload(); }} />}
       {adding && (
         <Modal title={adding.id ? 'تعديل' : 'إضافة متعاون للمشروع'} onClose={() => setAdding(null)} footer={<><button className="btn pri" onClick={save} disabled={busy}>حفظ</button><button className="btn" onClick={() => setAdding(null)}>إلغاء</button></>}>
           <div className="grid">
@@ -173,11 +192,13 @@ function ProjectFinance({ project, fin, docs, reload }) {
           <table><tbody>
             <R l="أجور المتعاونين (المتفق عليها)" v={fin.collaborator_fees} />
             <R l="  منها مدفوع" v={fin.collaborator_paid} />
-            <R l="  منها مستحق لم يُدفع" v={fin.collaborator_due} />
+            <R l="  منها قيد الدفع" v={fin.collaborator_pending || 0} />
+            <R l="  المتبقي غير المدفوع (يشمل قيد الدفع)" v={fin.collaborator_due} />
             <R l="إيجار المعدات" v={fin.equipment_expenses} />
             <R l="المواصلات" v={fin.transport_expenses} />
             <R l="المصروفات التشغيلية" v={fin.operational_expenses} />
             <R l="مصروفات أخرى" v={fin.misc_expenses} />
+            {Number(fin.expenses_pending) > 0 && <R l="  منها مصروفات قيد الدفع" v={fin.expenses_pending} />}
             <R l="إجمالي التكاليف" v={fin.total_costs} tot />
           </tbody></table>
         </div>
@@ -218,6 +239,7 @@ function ProjectFinance({ project, fin, docs, reload }) {
             { k: 'category', l: 'البند', r: (x) => EXPENSE_CATS[x.category] },
             { k: 'payee', l: 'المستفيد' },
             { k: 'amount', l: 'المبلغ', num: true, r: (x) => money(x.amount) },
+            { k: 'status', l: 'الحالة', r: (x) => <Badge tone={x.status === 'pending' ? 'warn' : 'ok'}>{EXPENSE_STATUS[x.status || 'paid']}</Badge> },
             { k: 'f', l: 'الإيصال', r: (x) => (x.attachment_path ? <button className="btn sm" onClick={(e) => { e.stopPropagation(); run(() => openFile(x.attachment_path)); }}>عرض</button> : '—') },
           ]} onRow={canEdit('expenses') ? (x) => setExp(x) : undefined} />}
         </Loader>

@@ -17,7 +17,7 @@ export default function Dashboard() {
     if (fin) {
       pf = await q(supabase.from('project_finance').select('*'));
       invb = await q(supabase.from('invoice_balances').select('*'));
-      exp = await q(supabase.from('expenses').select('amount,expense_date'));
+      exp = (await q(supabase.from('expenses').select('amount,expense_date,paid_at,status'))).filter((e) => e.status !== 'pending').map((e) => ({ ...e, expense_date: e.paid_at || e.expense_date }));
     }
     if (canView('doc_INV') || canView('doc_RV')) docs = await q(supabase.from('documents').select('type,doc_date,total,status').in('type', ['INV', 'RV']).neq('status', 'cancelled'));
     if (canView('doc_PQ')) openPQ = await q(supabase.from('documents').select('id,number,client_name,total,doc_date,status').eq('type', 'PQ').in('status', ['draft', 'sent']).order('doc_date', { ascending: false }).limit(6));

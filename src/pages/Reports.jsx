@@ -5,7 +5,7 @@ import html2canvas from 'html2canvas';
 import { useApp } from '../lib/auth';
 import { supabase, q } from '../lib/supabase';
 import { Page, Loader, useLoad, useRun } from '../components/ui';
-import { money, uiDate, today, PROJECT_STATUS, SERVICE_TYPES, EXPENSE_CATS, PAY_METHODS, PAY_TYPES, DOC_STATUS, PAYMENT_STATUS, safeFileName } from '../lib/format';
+import { money, uiDate, today, PROJECT_STATUS, SERVICE_TYPES, EXPENSE_CATS, EXPENSE_STATUS, PAY_METHODS, PAY_TYPES, DOC_STATUS, PAYMENT_STATUS, safeFileName } from '../lib/format';
 import { downloadBlob } from '../docs/pdf';
 
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -18,8 +18,8 @@ const REPORTS = [
     return { cols: [['number', 'الفاتورة'], ['date', 'التاريخ'], ['client_name', 'العميل'], ['project', 'المشروع'], ['total', 'الإجمالي', 1], ['paid', 'المحصّل', 1], ['balance', 'المتبقي', 1], ['st', 'التحصيل']], rows, tot: ['total', 'paid', 'balance'] };
   } },
   { k: 'expenses', l: 'تقرير المصروفات', need: ['expenses', 'finance'], any: true, build: (D, F) => {
-    const rows = D.exp.filter((e) => F.match(e, e.expense_date)).map((e) => ({ ...e, date: uiDate(e.expense_date), cat: EXPENSE_CATS[e.category], m: PAY_METHODS[e.payment_method] }));
-    return { cols: [['number', 'الرقم'], ['date', 'التاريخ'], ['cat', 'البند'], ['payee', 'المستفيد'], ['project', 'المشروع'], ['m', 'الطريقة'], ['description', 'الوصف'], ['amount', 'المبلغ', 1]], rows, tot: ['amount'] };
+    const rows = D.exp.filter((e) => F.match(e, e.expense_date)).map((e) => ({ ...e, date: uiDate(e.expense_date), cat: EXPENSE_CATS[e.category], m: PAY_METHODS[e.payment_method], st: EXPENSE_STATUS[e.status || 'paid'], paidAmt: e.status === 'pending' ? 0 : Number(e.amount), pendAmt: e.status === 'pending' ? Number(e.amount) : 0 }));
+    return { cols: [['number', 'الرقم'], ['date', 'التاريخ'], ['cat', 'البند'], ['payee', 'المستفيد'], ['project', 'المشروع'], ['m', 'الطريقة'], ['st', 'الحالة'], ['paidAmt', 'مدفوع', 1], ['pendAmt', 'قيد الدفع', 1]], rows, tot: ['paidAmt', 'pendAmt'] };
   } },
   { k: 'profit', l: 'تقرير الأرباح', need: ['finance'], build: (D, F) => {
     const rows = D.pf.filter((p) => F.match({ client_id: p.client_id, project_id: p.project_id }, p.request_date)).map((p) => ({ ...p, project: `${p.number} ${p.name}` }));
@@ -33,7 +33,7 @@ const REPORTS = [
   } },
   { k: 'collabs', l: 'تقرير مستحقات المتعاونين', need: ['collaborators'], build: (D) => {
     const rows = D.cb.map((c) => ({ ...c, kind_l: c.kind === 'staff' ? 'طاقم' : 'متعاون' }));
-    return { cols: [['name', 'الاسم'], ['kind_l', 'النوع'], ['specialty', 'التخصص'], ['projects_count', 'المشاريع', 1], ['total_due', 'المستحقات', 1], ['total_paid', 'المدفوع', 1], ['remaining', 'المتبقي', 1]], rows, tot: ['total_due', 'total_paid', 'remaining'] };
+    return { cols: [['name', 'الاسم'], ['kind_l', 'النوع'], ['specialty', 'التخصص'], ['projects_count', 'المشاريع', 1], ['total_due', 'المستحقات', 1], ['total_paid', 'المدفوع', 1], ['total_pending', 'قيد الدفع', 1], ['remaining', 'المتبقي', 1]], rows, tot: ['total_due', 'total_paid', 'total_pending', 'remaining'] };
   } },
   { k: 'collected', l: 'تقرير المبالغ المحصلة والمتبقية', need: ['finance'], build: (D, F) => {
     const rows = D.pf.filter((p) => F.match({ client_id: p.client_id, project_id: p.project_id }, p.request_date)).map((p) => ({ ...p, project: `${p.number} ${p.name}` }));
@@ -41,7 +41,7 @@ const REPORTS = [
   } },
   { k: 'vouchers', l: 'تقرير سندات القبض والصرف', need: ['doc_RV', 'expenses'], any: true, build: (D, F) => {
     const a = D.rv.filter((r) => r.status !== 'cancelled' && F.match(r, r.doc_date)).map((r) => ({ id: r.id, d: r.doc_date, number: r.number, kind: 'قبض', party: r.client_name, project: r.project, desc: PAY_TYPES[r.payment_type] || '', m: PAY_METHODS[r.payment_method], in: Number(r.amount), out: 0 }));
-    const b = D.exp.filter((e) => F.match(e, e.expense_date)).map((e) => ({ id: e.id, d: e.expense_date, number: e.number, kind: 'صرف', party: e.payee, project: e.project, desc: EXPENSE_CATS[e.category], m: PAY_METHODS[e.payment_method], in: 0, out: Number(e.amount) }));
+    const b = D.exp.filter((e) => e.status !== 'pending' && F.match(e, e.paid_at || e.expense_date)).map((e) => ({ id: e.id, d: e.paid_at || e.expense_date, number: e.number, kind: 'صرف', party: e.payee, project: e.project, desc: EXPENSE_CATS[e.category], m: PAY_METHODS[e.payment_method], in: 0, out: Number(e.amount) }));
     const rows = [...a, ...b].sort((x, y) => x.d.localeCompare(y.d)).map((r) => ({ ...r, date: uiDate(r.d) }));
     return { cols: [['date', 'التاريخ'], ['number', 'الرقم'], ['kind', 'النوع'], ['party', 'الطرف'], ['project', 'المشروع'], ['desc', 'البيان'], ['m', 'الطريقة'], ['in', 'مقبوض', 1], ['out', 'مدفوع', 1]], rows, tot: ['in', 'out'] };
   } },
@@ -56,7 +56,7 @@ const REPORTS = [
       const key = `${y}-${String(i + 1).padStart(2, '0')}`;
       const inv = sum(D.inv.filter((x) => x.doc_date.startsWith(key) && F.matchCP(x)), 'total');
       const rv = sum(D.rv.filter((x) => x.status !== 'cancelled' && x.doc_date.startsWith(key) && F.matchCP(x)), 'amount');
-      const ex = sum(D.exp.filter((x) => x.expense_date.startsWith(key) && F.matchCP(x)), 'amount');
+      const ex = sum(D.exp.filter((x) => x.status !== 'pending' && (x.paid_at || x.expense_date).startsWith(key) && F.matchCP(x)), 'amount');
       const pq = D.pq.filter((x) => x.doc_date.startsWith(key) && F.matchCP(x)).length;
       return { id: key, m, pq, inv, rv, ex, net: rv - ex };
     });

@@ -16,7 +16,7 @@ function blankDoc(type, settings) {
     source_document_id: null, invoice_id: null, terms: type === 'PQ' ? [...(settings?.default_terms || [])] : [],
     show_stamp: type !== 'INV', show_signature: type !== 'INV', show_prices: true, show_bank: type === 'INV',
     items: type === 'RV' ? [] : [emptyItem()],
-    amount: '', payment_method: 'bank_transfer', payment_type: 'advance', cheque_no: '', bank_name: '', description: '', received_by: '', attachment_path: null, locked: false,
+    amount: '', payment_method: 'bank_transfer', payment_type: 'advance', cheque_no: '', bank_name: '', description: '', received_by: '', attachment_path: null, locked: false, invoice_ref: '',
   };
 }
 
@@ -105,7 +105,7 @@ export default function DocumentEditor() {
 
   const type = doc?.type;
   const editable = doc && canEdit('doc_' + type) && (!doc.locked || profile.role === 'admin');
-  const renderDoc = useMemo(() => doc && ({ ...doc, project_number: linked.project?.number, invoice_number: linked.invoice?.number }), [doc, linked]);
+  const renderDoc = useMemo(() => doc && ({ ...doc, project_number: linked.project?.number, invoice_number: linked.invoice?.number || doc.invoice_ref }), [doc, linked]);
 
   // ---------- المعاينة ----------
   const pv = useRef(), pvw = useRef();
@@ -169,7 +169,7 @@ export default function DocumentEditor() {
       terms: (doc.terms || []).map((x) => String(x).trim()).filter(Boolean),
       show_stamp: doc.show_stamp, show_signature: doc.show_signature, show_prices: doc.show_prices, show_bank: doc.show_bank,
       amount: type === 'RV' ? num(doc.amount) : null, payment_method: type === 'RV' ? doc.payment_method : null, payment_type: type === 'RV' ? doc.payment_type : null,
-      cheque_no: type === 'RV' ? doc.cheque_no : null, bank_name: type === 'RV' ? doc.bank_name : null, description: doc.description || null, received_by: doc.received_by || null, attachment_path: attachment,
+      cheque_no: type === 'RV' ? doc.cheque_no : null, bank_name: type === 'RV' ? doc.bank_name : null, invoice_ref: type === 'RV' && !doc.invoice_id ? (doc.invoice_ref || '').trim() || null : null, description: doc.description || null, received_by: doc.received_by || null, attachment_path: attachment,
     };
     if (doc.number.trim()) row.number = doc.number.trim();
     const saved = doc.id ? await q(supabase.from('documents').update(row).eq('id', doc.id).select().single())
@@ -188,7 +188,7 @@ export default function DocumentEditor() {
 
   async function issue() {
     const d = await save();
-    const rd = { ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number };
+    const rd = { ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number || d.invoice_ref };
     const blob = await documentPdf(rd, settings, brand);
     const n = (versions[0]?.version || 0) + 1;
     const path = `documents/${type}/${d.number}-v${n}.pdf`;
@@ -219,7 +219,7 @@ export default function DocumentEditor() {
           <div className="card">
             <h2>البيانات الأساسية</h2>
             <div className="g2">
-              <Field label="رقم المستند" hint={doc.id ? '' : 'اتركه فارغاً للترقيم التلقائي'}><input value={doc.number} onChange={(e) => set('number', e.target.value)} dir="ltr" disabled={dis} placeholder={`${today().slice(0, 4)}-${type}…`} /></Field>
+              <Field label={`رقم ${T.ar} (يُعدَّل يدوياً)`} hint={doc.id ? 'غيّره ثم اضغط حفظ أو إصدار' : 'اتركه فارغاً للترقيم التلقائي، أو اكتب الرقم الذي تريده'}><input value={doc.number} onChange={(e) => set('number', e.target.value)} dir="ltr" disabled={dis} placeholder={`${today().slice(0, 4)}-${type}0001`} /></Field>
               <Field label="التاريخ"><input type="date" value={doc.doc_date} onChange={(e) => set('doc_date', e.target.value)} disabled={dis} /></Field>
             </div>
             {type === 'RV' && lists.invoices.length > 0 && (
@@ -229,6 +229,9 @@ export default function DocumentEditor() {
                   {lists.invoices.filter((i) => i.payment_status !== 'paid' || i.id === doc.invoice_id).map((i) => <option key={i.id} value={i.id}>{i.number} — {i.client_name} — متبقي {money(i.balance)}</option>)}
                 </select>
               </Field>
+            )}
+            {type === 'RV' && !doc.invoice_id && (
+              <Field label="رقم الفاتورة (يدوي)" hint="لفاتورة غير مسجلة في النظام. يظهر في السند كما تكتبه"><input value={doc.invoice_ref || ''} onChange={(e) => set('invoice_ref', e.target.value)} dir="ltr" disabled={dis} placeholder="2025-INV0205" /></Field>
             )}
             {lists.clients.length > 0 && (
               <Field label="العميل من القائمة"><select value={doc.client_id || ''} onChange={(e) => pickClient(e.target.value)} disabled={dis}><option value="">— كتابة يدوية —</option>{lists.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
@@ -324,7 +327,7 @@ export default function DocumentEditor() {
           <div className="editor-acts">
             {editable && <button className="btn pri" disabled={busy} onClick={() => run(issue, 'تم الإصدار وحفظ نسخة PDF في النظام.')}>{busy ? 'لحظة…' : 'حفظ وإصدار PDF'}</button>}
             {editable && <button className="btn dark" disabled={busy} onClick={() => run(save, 'تم الحفظ.')}>حفظ</button>}
-            <button className="btn" disabled={busy} onClick={() => run(async () => { const d = editable ? await save() : doc; await printDocument({ ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number }, settings, brand); })}>طباعة A4</button>
+            <button className="btn" disabled={busy} onClick={() => run(async () => { const d = editable ? await save() : doc; await printDocument({ ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number || d.invoice_ref }, settings, brand); })}>طباعة A4</button>
             {!editable && doc.pdf_path && <button className="btn" onClick={() => run(() => openFile(doc.pdf_path))}>فتح آخر PDF</button>}
           </div>
           {!editable && <p className="note warn">{doc.locked ? 'هذا المستند مقفل، ولا يعدّله إلا مدير النظام.' : 'لديك صلاحية العرض فقط.'}</p>}
