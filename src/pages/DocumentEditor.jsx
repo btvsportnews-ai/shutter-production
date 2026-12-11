@@ -1,0 +1,355 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useApp } from '../lib/auth';
+import { supabase, q, uploadFile, openFile, removeFile } from '../lib/supabase';
+import { Page, Field, useRun, Badge, ConfirmButton, useToast } from '../components/ui';
+import { DOC_TYPES, DOC_STATUS, PAY_METHODS, PAY_TYPES, PAYMENT_STATUS, money, num, today, uiDate, safeFileName } from '../lib/format';
+import { buildDocument, docTotal } from '../docs/render';
+import { documentPdf, downloadBlob, printDocument } from '../docs/pdf';
+import { docTone } from './Documents';
+
+const emptyItem = () => ({ title: '', details: '', note: '', qty: '1', unit_price: '' });
+
+function blankDoc(type, settings) {
+  return {
+    type, number: '', doc_date: today(), status: 'draft', client_id: null, client_name: '', client_country: 'Bahrain', client_city: 'Manama', project_id: null,
+    source_document_id: null, invoice_id: null, terms: type === 'PQ' ? [...(settings?.default_terms || [])] : [],
+    show_stamp: type !== 'INV', show_signature: type !== 'INV', show_prices: true, show_bank: type === 'INV',
+    items: type === 'RV' ? [] : [emptyItem()],
+    amount: '', payment_method: 'bank_transfer', payment_type: 'advance', cheque_no: '', bank_name: '', description: '', received_by: '', attachment_path: null, locked: false,
+  };
+}
+
+export default function DocumentEditor() {
+  const { id } = useParams();
+  const [sp] = useSearchParams();
+  const { settings, brand, canView, canEdit, profile } = useApp();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [run, busy] = useRun();
+  const [doc, setDoc] = useState(null);
+  const [lists, setLists] = useState({ clients: [], projects: [], invoices: [] });
+  const [versions, setVersions] = useState([]);
+  const [invBal, setInvBal] = useState(null);
+  const [linked, setLinked] = useState({ project: null, invoice: null });
+  const [rvFile, setRvFile] = useState(null);
+  const [err, setErr] = useState(null);
+  const [pages, setPages] = useState(1);
+
+  // ---------- التحميل ----------
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        setErr(null);
+        let d;
+        if (id) {
+          d = await q(supabase.from('documents').select('*').eq('id', id).single());
+          const items = await q(supabase.from('document_items').select('*').eq('document_id', id).order('position'));
+          d.items = items.map((i) => ({ ...i, qty: String(i.qty ?? ''), unit_price: i.unit_price === null ? '' : String(i.unit_price) }));
+          d.amount = d.amount === null ? '' : String(d.amount);
+          setVersions(await q(supabase.from('document_versions').select('id,version,pdf_path,issued_at').eq('document_id', id).order('version', { ascending: false })));
+        } else {
+          const type = ['PQ', 'INV', 'DN', 'RV'].includes(sp.get('type')) ? sp.get('type') : 'PQ';
+          d = blankDoc(type, settings);
+          const from = sp.get('from'), proj = sp.get('project'), inv = sp.get('invoice');
+          if (from) {
+            const src = await q(supabase.from('documents').select('*').eq('id', from).single());
+            const items = await q(supabase.from('document_items').select('*').eq('document_id', from).order('position'));
+            Object.assign(d, { client_id: src.client_id, client_name: src.client_name, client_country: src.client_country, client_city: src.client_city, project_id: src.project_id });
+            if (type !== 'RV') d.items = items.length ? items.map((i) => ({ title: i.title, details: i.details, note: i.note, qty: String(i.qty), qty_label: i.qty_label, unit_price: i.unit_price === null ? '' : String(i.unit_price) })) : d.items;
+            if (src.type === type) Object.assign(d, { terms: src.terms, show_stamp: src.show_stamp, show_signature: src.show_signature, show_prices: src.show_prices, show_bank: src.show_bank });
+            if (src.type === 'PQ' && type === 'INV') d.source_document_id = src.id;
+            if (src.type === 'INV' && type === 'RV') { d.invoice_id = src.id; }
+          }
+          if (proj) {
+            const p = await q(supabase.from('projects').select('*').eq('id', proj).single());
+            d.project_id = p.id;
+            if (p.client_id) {
+              const c = await q(supabase.from('clients').select('*').eq('id', p.client_id).maybeSingle());
+              if (c) Object.assign(d, { client_id: c.id, client_name: c.name, client_country: c.country || '', client_city: c.city || '' });
+            }
+          }
+          if (inv) {
+            const i = await q(supabase.from('documents').select('*').eq('id', inv).single());
+            Object.assign(d, { invoice_id: i.id, client_id: i.client_id, client_name: i.client_name, client_country: i.client_country, client_city: i.client_city, project_id: i.project_id });
+          }
+          if (d.invoice_id) {
+            const b = await q(supabase.from('invoice_balances').select('*').eq('id', d.invoice_id).maybeSingle());
+            if (b) { d.amount = String(Math.max(0, b.balance)); d.payment_type = Number(b.paid) > 0 ? (Number(b.balance) > 0 ? 'final' : 'partial') : 'advance'; }
+          }
+          if (type === 'RV') d.received_by = profile.full_name || '';
+        }
+        if (!alive) return;
+        const [clients, projects] = await Promise.all([
+          canView('clients') || canView('projects') ? q(supabase.from('clients').select('id,name,country,city').order('name')) : [],
+          canView('projects') ? q(supabase.from('projects').select('id,number,name,client_id').order('created_at', { ascending: false })) : [],
+        ]);
+        const invoices = d.type === 'RV' && canView('doc_INV') ? await q(supabase.from('invoice_balances').select('*').order('doc_date', { ascending: false })) : [];
+        if (!alive) return;
+        setLists({ clients, projects, invoices });
+        setDoc(d);
+      } catch (e) { if (alive) setErr(e.message); }
+    })();
+    return () => { alive = false; };
+  }, [id, sp.toString()]); // eslint-disable-line
+
+  // أرقام المشروع والفاتورة لعرضها في سند القبض
+  useEffect(() => {
+    if (!doc) return;
+    const project = lists.projects.find((p) => p.id === doc.project_id) || null;
+    const invoice = lists.invoices.find((i) => i.id === doc.invoice_id) || null;
+    setLinked({ project, invoice });
+    setInvBal(invoice);
+  }, [doc?.project_id, doc?.invoice_id, lists]); // eslint-disable-line
+
+  const type = doc?.type;
+  const editable = doc && canEdit('doc_' + type) && (!doc.locked || profile.role === 'admin');
+  const renderDoc = useMemo(() => doc && ({ ...doc, project_number: linked.project?.number, invoice_number: linked.invoice?.number }), [doc, linked]);
+
+  // ---------- المعاينة ----------
+  const pv = useRef(), pvw = useRef();
+  useEffect(() => {
+    if (!renderDoc || !settings || !pv.current) return;
+    const h = setTimeout(() => {
+      setPages(buildDocument(pv.current, renderDoc, settings, brand));
+      fit();
+    }, 80);
+    return () => clearTimeout(h);
+  }, [renderDoc, settings, brand]); // eslint-disable-line
+  const fit = () => {
+    if (!pv.current || !pvw.current) return;
+    const s = Math.min(1, pvw.current.clientWidth / 794);
+    pv.current.style.transform = `scale(${s})`;
+    pvw.current.style.height = `${pv.current.scrollHeight * s}px`;
+  };
+  useEffect(() => {
+    if (!pvw.current) return;
+    const ro = new ResizeObserver(fit); ro.observe(pvw.current);
+    return () => ro.disconnect();
+  }, [doc !== null]); // eslint-disable-line
+
+  if (err) return <div className="error-box">{err}</div>;
+  if (!doc) return <div className="loading">جارٍ التحميل…</div>;
+  if (!canView('doc_' + type)) return <div className="empty">لا تملك صلاحية عرض {DOC_TYPES[type].plural}.</div>;
+
+  const set = (k, v) => setDoc((d) => ({ ...d, [k]: v }));
+  const setItem = (i, k, v) => setDoc((d) => ({ ...d, items: d.items.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
+  const moveItem = (i, dir) => setDoc((d) => { const L = [...d.items]; const j = i + dir; if (j < 0 || j >= L.length) return d; [L[i], L[j]] = [L[j], L[i]]; return { ...d, items: L }; });
+  const pickClient = (cid) => {
+    const c = lists.clients.find((x) => x.id === cid);
+    setDoc((d) => ({ ...d, client_id: cid || null, ...(c ? { client_name: c.name, client_country: c.country || '', client_city: c.city || '' } : {}), project_id: c && d.project_id && lists.projects.find((p) => p.id === d.project_id)?.client_id !== cid ? null : d.project_id }));
+  };
+  const pickInvoice = (iid) => {
+    const i = lists.invoices.find((x) => x.id === iid);
+    setDoc((d) => ({ ...d, invoice_id: iid || null, ...(i ? { client_id: i.client_id, client_name: i.client_name, project_id: i.project_id, amount: String(Math.max(0, i.balance)) } : {}) }));
+  };
+
+  // ---------- الحفظ ----------
+  function validate() {
+    if (!doc.client_name.trim()) return 'أدخل اسم العميل أو الجهة.';
+    if (!doc.doc_date) return 'أدخل التاريخ.';
+    if (type === 'RV') {
+      if (num(doc.amount) <= 0) return 'أدخل المبلغ المستلم.';
+      if (invBal && num(doc.amount) > Number(invBal.balance) + (doc.id && doc.invoice_id === invBal.id ? num(doc.total) : 0) + 0.0005 && profile.role !== 'admin') return `المبلغ أكبر من المتبقي على الفاتورة (${money(invBal.balance)} د.ب).`;
+    } else if (!doc.items.some((i) => i.title.trim() || i.details.trim())) return 'أضف بنداً واحداً على الأقل.';
+    return null;
+  }
+  async function save() {
+    const v = validate(); if (v) throw new Error(v);
+    let attachment = doc.attachment_path;
+    if (rvFile) {
+      attachment = `receipts/rv/${crypto.randomUUID?.() || Date.now()}-${rvFile.name.replace(/[^\w.\-]+/g, '_')}`;
+      await uploadFile(attachment, rvFile);
+      if (doc.attachment_path) await removeFile(doc.attachment_path);
+    }
+    const row = {
+      type, doc_date: doc.doc_date, client_id: doc.client_id || null, client_name: doc.client_name.trim(), client_country: doc.client_country, client_city: doc.client_city,
+      project_id: doc.project_id || null, source_document_id: doc.source_document_id || null, invoice_id: doc.invoice_id || null,
+      terms: (doc.terms || []).map((x) => String(x).trim()).filter(Boolean),
+      show_stamp: doc.show_stamp, show_signature: doc.show_signature, show_prices: doc.show_prices, show_bank: doc.show_bank,
+      amount: type === 'RV' ? num(doc.amount) : null, payment_method: type === 'RV' ? doc.payment_method : null, payment_type: type === 'RV' ? doc.payment_type : null,
+      cheque_no: type === 'RV' ? doc.cheque_no : null, bank_name: type === 'RV' ? doc.bank_name : null, description: doc.description || null, received_by: doc.received_by || null, attachment_path: attachment,
+    };
+    if (doc.number.trim()) row.number = doc.number.trim();
+    const saved = doc.id ? await q(supabase.from('documents').update(row).eq('id', doc.id).select().single())
+      : await q(supabase.from('documents').insert(row).select().single());
+    if (type !== 'RV') {
+      if (doc.id) await q(supabase.from('document_items').delete().eq('document_id', saved.id));
+      const items = doc.items.filter((i) => i.title.trim() || i.details.trim() || i.note.trim()).map((i, k) => ({ document_id: saved.id, position: k, title: i.title, details: i.details, note: i.note, qty: num(i.qty), qty_label: i.qty_label || null, unit_price: i.unit_price === '' ? null : num(i.unit_price) }));
+      if (items.length) await q(supabase.from('document_items').insert(items));
+    }
+    setRvFile(null);
+    const full = { ...doc, ...saved, amount: saved.amount === null ? '' : String(saved.amount), attachment_path: attachment };
+    setDoc(full);
+    if (!doc.id) nav(`/documents/${saved.id}`, { replace: true });
+    return full;
+  }
+
+  async function issue() {
+    const d = await save();
+    const rd = { ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number };
+    const blob = await documentPdf(rd, settings, brand);
+    const n = (versions[0]?.version || 0) + 1;
+    const path = `documents/${type}/${d.number}-v${n}.pdf`;
+    await uploadFile(path, blob, 'application/pdf');
+    const { items, ...snap } = rd;
+    await q(supabase.from('document_versions').insert({ document_id: d.id, version: n, pdf_path: path, snapshot: { ...snap, items, settings } }));
+    const status = d.status === 'draft' ? (type === 'PQ' ? 'sent' : 'issued') : d.status;
+    const upd = await q(supabase.from('documents').update({ pdf_path: path, issued_at: new Date().toISOString(), status }).eq('id', d.id).select().single());
+    setDoc((x) => ({ ...x, ...upd, amount: x.amount }));
+    setVersions((v) => [{ id: Math.random(), version: n, pdf_path: path, issued_at: new Date().toISOString() }, ...v]);
+    downloadBlob(blob, `${safeFileName(`${d.number} ${d.client_name}`)}.pdf`);
+  }
+  const setStatus = (s) => run(async () => { const u = await q(supabase.from('documents').update({ status: s }).eq('id', doc.id).select().single()); setDoc((x) => ({ ...x, ...u, amount: x.amount })); }, 'تم تحديث الحالة.');
+  const setLock = (l) => run(async () => { const u = await q(supabase.from('documents').update({ locked: l }).eq('id', doc.id).select().single()); setDoc((x) => ({ ...x, ...u, amount: x.amount })); }, l ? 'تم قفل المستند.' : 'تم فتح المستند للتعديل.');
+
+  const clientProjects = lists.projects.filter((p) => !doc.client_id || p.client_id === doc.client_id);
+  const T = DOC_TYPES[type];
+  const dis = !editable;
+  const total = docTotal(doc);
+
+  return (
+    <Page title={doc.id ? `${T.ar} ${doc.number}` : `${T.ar} جديد`}
+      sub={doc.id ? <span className="row"><Badge tone={docTone[doc.status]}>{DOC_STATUS[doc.status]}</Badge>{doc.locked && <Badge>مقفل</Badge>}{invBal && type === 'INV' ? null : null}</span> : 'المعاينة على اليسار تتحدث مع كل تعديل'}
+      actions={<Link className="btn" to={`/documents?type=${type}`}>كل {T.plural}</Link>}>
+      {type === 'INV' && doc.id && <InvoicePay id={doc.id} canRV={canEdit('doc_RV')} />}
+      <div className="editor">
+        <div className="editor-form">
+          <div className="card">
+            <h2>البيانات الأساسية</h2>
+            <div className="g2">
+              <Field label="رقم المستند" hint={doc.id ? '' : 'اتركه فارغاً للترقيم التلقائي'}><input value={doc.number} onChange={(e) => set('number', e.target.value)} dir="ltr" disabled={dis} placeholder={`${today().slice(0, 4)}-${type}…`} /></Field>
+              <Field label="التاريخ"><input type="date" value={doc.doc_date} onChange={(e) => set('doc_date', e.target.value)} disabled={dis} /></Field>
+            </div>
+            {type === 'RV' && lists.invoices.length > 0 && (
+              <Field label="الفاتورة المرتبطة (اختياري)">
+                <select value={doc.invoice_id || ''} onChange={(e) => pickInvoice(e.target.value)} disabled={dis}>
+                  <option value="">— بدون فاتورة —</option>
+                  {lists.invoices.filter((i) => i.payment_status !== 'paid' || i.id === doc.invoice_id).map((i) => <option key={i.id} value={i.id}>{i.number} — {i.client_name} — متبقي {money(i.balance)}</option>)}
+                </select>
+              </Field>
+            )}
+            {lists.clients.length > 0 && (
+              <Field label="العميل من القائمة"><select value={doc.client_id || ''} onChange={(e) => pickClient(e.target.value)} disabled={dis}><option value="">— كتابة يدوية —</option>{lists.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+            )}
+            <Field label={type === 'RV' ? 'اسم العميل / الجهة الدافعة *' : 'اسم العميل / الجهة كما يظهر في المستند *'}><input value={doc.client_name} onChange={(e) => set('client_name', e.target.value)} disabled={dis} /></Field>
+            <div className="g2">
+              <Field label="الدولة"><input value={doc.client_country || ''} onChange={(e) => set('client_country', e.target.value)} disabled={dis} /></Field>
+              <Field label="المدينة"><input value={doc.client_city || ''} onChange={(e) => set('client_city', e.target.value)} disabled={dis} /></Field>
+            </div>
+            {canView('projects') && (
+              <Field label="المشروع المرتبط"><select value={doc.project_id || ''} onChange={(e) => set('project_id', e.target.value || null)} disabled={dis}><option value="">— بدون مشروع —</option>{clientProjects.map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
+            )}
+          </div>
+
+          {type === 'RV' ? (
+            <div className="card">
+              <h2>بيانات الدفعة</h2>
+              <div className="g2">
+                <Field label="المبلغ المستلم (د.ب) *"><input value={doc.amount} onChange={(e) => set('amount', e.target.value)} inputMode="decimal" dir="ltr" disabled={dis} /></Field>
+                <Field label="نوع الدفعة"><select value={doc.payment_type} onChange={(e) => set('payment_type', e.target.value)} disabled={dis}>{Object.entries(PAY_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+                <Field label="طريقة الدفع"><select value={doc.payment_method} onChange={(e) => set('payment_method', e.target.value)} disabled={dis}>{Object.entries(PAY_METHODS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+                {doc.payment_method === 'cheque' && <Field label="رقم الشيك"><input value={doc.cheque_no || ''} onChange={(e) => set('cheque_no', e.target.value)} dir="ltr" disabled={dis} /></Field>}
+                {['cheque', 'bank_transfer'].includes(doc.payment_method) && <Field label="البنك"><input value={doc.bank_name || ''} onChange={(e) => set('bank_name', e.target.value)} disabled={dis} /></Field>}
+              </div>
+              <Field label="سبب الدفع / الوصف"><textarea value={doc.description || ''} onChange={(e) => set('description', e.target.value)} disabled={dis} placeholder="مثال: Down payment for National Day video production" /></Field>
+              <Field label="اسم مستلم المبلغ"><input value={doc.received_by || ''} onChange={(e) => set('received_by', e.target.value)} disabled={dis} /></Field>
+              <Field label="صورة أو PDF للإيصال الأصلي (اختياري)"><input type="file" accept="image/*,application/pdf" onChange={(e) => setRvFile(e.target.files[0] || null)} disabled={dis} /></Field>
+              {doc.attachment_path && <button className="btn sm" onClick={() => run(() => openFile(doc.attachment_path))}>عرض الإيصال المرفق</button>}
+              {invBal && <p className="note" style={{ marginBottom: 0 }}>الفاتورة {invBal.number}: الإجمالي {money(invBal.total)} — المحصّل {money(invBal.paid)} — المتبقي {money(invBal.balance)} د.ب</p>}
+            </div>
+          ) : (
+            <div className="card">
+              <h2>البنود</h2>
+              {doc.items.map((it, i) => (
+                <div className="item" key={i}>
+                  <div className="item-head"><span>البند {String(i + 1).padStart(3, '0')}</span>
+                    {!dis && <><button onClick={() => moveItem(i, -1)} aria-label="للأعلى">↑</button><button onClick={() => moveItem(i, 1)} aria-label="للأسفل">↓</button><button onClick={() => setDoc((d) => ({ ...d, items: d.items.length > 1 ? d.items.filter((_, j) => j !== i) : [emptyItem()] }))} aria-label="حذف">✕</button></>}
+                  </div>
+                  <Field label="عنوان الخدمة"><input value={it.title} onChange={(e) => setItem(i, 'title', e.target.value)} disabled={dis} placeholder="Short Video" /></Field>
+                  <Field label="التفاصيل (سطر لكل تفصيل)"><textarea value={it.details} onChange={(e) => setItem(i, 'details', e.target.value)} disabled={dis} rows={3} placeholder={'Editing\nMusic\nColor Correction'} /></Field>
+                  <Field label="ملاحظة (اختياري)"><input value={it.note} onChange={(e) => setItem(i, 'note', e.target.value)} disabled={dis} /></Field>
+                  <div className="g2">
+                    <Field label="الكمية / الوحدة"><input value={it.qty} onChange={(e) => setItem(i, 'qty', e.target.value)} inputMode="decimal" dir="ltr" disabled={dis} /></Field>
+                    <Field label="سعر الوحدة (د.ب)"><input value={it.unit_price} onChange={(e) => setItem(i, 'unit_price', e.target.value)} inputMode="decimal" dir="ltr" disabled={dis} /></Field>
+                  </div>
+                </div>
+              ))}
+              {!dis && <button className="btn" style={{ width: '100%', borderStyle: 'dashed' }} onClick={() => setDoc((d) => ({ ...d, items: [...d.items, emptyItem()] }))}>+ إضافة بند</button>}
+              <p style={{ margin: '10px 0 0', fontWeight: 800 }}>الإجمالي: <span className="num">{money(total)} د.ب</span></p>
+            </div>
+          )}
+
+          {type === 'PQ' && (
+            <div className="card">
+              <h2>الشروط والأحكام</h2>
+              <textarea dir="ltr" rows={6} value={(doc.terms || []).join('\n')} onChange={(e) => set('terms', e.target.value.split('\n'))} disabled={dis} />
+              <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>كل سطر شرط مستقل. التعديل هنا لهذا العرض فقط، والشروط الافتراضية في الإعدادات. مدة الصلاحية ضمن الشروط (افتراضياً ثلاثة أسابيع).</p>
+            </div>
+          )}
+
+          <div className="card">
+            <h2>الإظهار في المستند</h2>
+            <label className="chk"><input type="checkbox" checked={doc.show_stamp} onChange={(e) => set('show_stamp', e.target.checked)} disabled={dis} /> الختم</label>
+            <label className="chk"><input type="checkbox" checked={doc.show_signature} onChange={(e) => set('show_signature', e.target.checked)} disabled={dis} /> التوقيع</label>
+            {type === 'DN' && <label className="chk"><input type="checkbox" checked={doc.show_prices} onChange={(e) => set('show_prices', e.target.checked)} disabled={dis} /> الأسعار والإجماليات</label>}
+            {type === 'INV' && <label className="chk"><input type="checkbox" checked={doc.show_bank} onChange={(e) => set('show_bank', e.target.checked)} disabled={dis} /> بيانات الحساب البنكي</label>}
+          </div>
+
+          {doc.id && (
+            <div className="card">
+              <h2>إجراءات</h2>
+              <div className="row">
+                {type === 'PQ' && canEdit('doc_PQ') && <>
+                  {doc.status !== 'approved' && <button className="btn sm" onClick={() => setStatus('approved')}>اعتماد العرض</button>}
+                  {doc.status !== 'rejected' && <button className="btn sm" onClick={() => setStatus('rejected')}>مرفوض</button>}
+                  {doc.status !== 'expired' && <button className="btn sm" onClick={() => setStatus('expired')}>منتهي الصلاحية</button>}
+                </>}
+                {type === 'PQ' && canEdit('doc_INV') && <Link className="btn sm dark" to={`/documents/new?type=INV&from=${doc.id}`}>تحويل إلى فاتورة</Link>}
+                {['PQ', 'INV'].includes(type) && canEdit('doc_DN') && <Link className="btn sm" to={`/documents/new?type=DN&from=${doc.id}`}>إنشاء إشعار تسليم</Link>}
+                {type === 'INV' && canEdit('doc_RV') && <Link className="btn sm dark" to={`/documents/new?type=RV&invoice=${doc.id}`}>تسجيل دفعة (سند قبض)</Link>}
+                {canEdit('doc_' + type) && <Link className="btn sm" to={`/documents/new?type=${type}&from=${doc.id}`}>نسخ كمستند جديد</Link>}
+                {editable && doc.status !== 'cancelled' && <ConfirmButton className="btn sm danger" confirmText="تأكيد الإلغاء؟" onConfirm={() => setStatus('cancelled')}>إلغاء المستند</ConfirmButton>}
+                {profile.role === 'admin' && <button className="btn sm" onClick={() => setLock(!doc.locked)}>{doc.locked ? 'فتح القفل' : 'قفل المستند'}</button>}
+                {editable && doc.status === 'draft' && !versions.length && <ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('documents').delete().eq('id', doc.id)); nav(`/documents?type=${type}`); }, 'تم حذف المسودة.')}>حذف المسودة</ConfirmButton>}
+              </div>
+              {versions.length > 0 && <>
+                <h3>النسخ الصادرة</h3>
+                <ul className="list-plain">{versions.map((v) => <li key={v.id}><span>النسخة {v.version} — {uiDate(v.issued_at?.slice(0, 10))}</span>{v.pdf_path && <button className="btn sm" onClick={() => run(() => openFile(v.pdf_path))}>فتح PDF</button>}</li>)}</ul>
+              </>}
+            </div>
+          )}
+
+          <div className="editor-acts">
+            {editable && <button className="btn pri" disabled={busy} onClick={() => run(issue, 'تم الإصدار وحفظ نسخة PDF في النظام.')}>{busy ? 'لحظة…' : 'حفظ وإصدار PDF'}</button>}
+            {editable && <button className="btn dark" disabled={busy} onClick={() => run(save, 'تم الحفظ.')}>حفظ</button>}
+            <button className="btn" disabled={busy} onClick={() => run(async () => { const d = editable ? await save() : doc; await printDocument({ ...d, project_number: linked.project?.number, invoice_number: linked.invoice?.number }, settings, brand); })}>طباعة A4</button>
+            {!editable && doc.pdf_path && <button className="btn" onClick={() => run(() => openFile(doc.pdf_path))}>فتح آخر PDF</button>}
+          </div>
+          {!editable && <p className="note warn">{doc.locked ? 'هذا المستند مقفل، ولا يعدّله إلا مدير النظام.' : 'لديك صلاحية العرض فقط.'}</p>}
+        </div>
+
+        <div className="preview-wrap">
+          <div className="pages-info">{pages === 1 ? 'صفحة واحدة A4' : `${pages} صفحات A4`}</div>
+          <div className="preview" ref={pvw} aria-label="معاينة المستند"><div className="preview-inner" ref={pv} /></div>
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+function InvoicePay({ id, canRV }) {
+  const [b, setB] = useState(null);
+  useEffect(() => { supabase.from('invoice_balances').select('*').eq('id', id).maybeSingle().then(({ data }) => setB(data)); }, [id]);
+  if (!b) return null;
+  return (
+    <div className="note" style={{ marginBottom: 14, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+      <b>{PAYMENT_STATUS[b.payment_status]}</b>
+      <span>الإجمالي <span className="num">{money(b.total)}</span></span>
+      <span>المحصّل <span className="num">{money(b.paid)}</span></span>
+      <span>المتبقي <span className="num">{money(b.balance)}</span> د.ب</span>
+      {canRV && Number(b.balance) > 0 && <Link className="btn sm" to={`/documents/new?type=RV&invoice=${id}`}>تسجيل دفعة</Link>}
+    </div>
+  );
+}
