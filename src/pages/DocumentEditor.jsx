@@ -346,6 +346,7 @@ export default function DocumentEditor() {
                 {type === 'INV' && canEdit('doc_RV') && <Link className="btn sm dark" to={`/documents/new?type=RV&invoice=${doc.id}`}>تسجيل دفعة (سند قبض)</Link>}
                 {canEdit('doc_' + type) && <Link className="btn sm" to={`/documents/new?type=${type}&from=${doc.id}`}>نسخ كمستند جديد</Link>}
                 {editable && doc.status !== 'cancelled' && <ConfirmButton className="btn sm danger" confirmText="تأكيد الإلغاء؟" onConfirm={() => setStatus('cancelled')}>إلغاء المستند</ConfirmButton>}
+                {editable && doc.status === 'cancelled' && <ConfirmButton className="btn sm dark" confirmText="تأكيد إرجاع المستند؟" onConfirm={() => setStatus(doc.status_before_cancel || (doc.issued_at ? (type === 'PQ' ? 'sent' : 'issued') : 'draft'))}>إرجاع الإلغاء</ConfirmButton>}
                 {profile.role === 'admin' && <button className="btn sm" onClick={() => setLock(!doc.locked)}>{doc.locked ? 'فتح القفل' : 'قفل المستند'}</button>}
                 {editable && doc.status === 'draft' && !versions.length && <ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('documents').delete().eq('id', doc.id)); nav(`/documents?type=${type}`); }, 'تم حذف المسودة.')}>حذف المسودة</ConfirmButton>}
               </div>
