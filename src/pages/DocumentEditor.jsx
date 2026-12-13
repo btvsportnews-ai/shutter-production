@@ -158,6 +158,19 @@ export default function DocumentEditor() {
     return () => ro.disconnect();
   }, [doc !== null]); // eslint-disable-line
 
+  // رقم تلقائي للمستند الجديد (يُعرض دون حجز، ويُثبَّت عند الحفظ) ويمكن تعديله يدوياً
+  const [autoNum, setAutoNum] = useState('');
+  const docYear = doc?.doc_date ? String(doc.doc_date).slice(0, 4) : '';
+  useEffect(() => {
+    if (!doc || doc.id || !type) return;
+    let live = true;
+    supabase.rpc('peek_doc_number', { p_type: type, p_date: doc.doc_date || today() }).then(({ data }) => {
+      if (!live || !data) return;
+      setAutoNum(data);
+      setDoc((d) => (d && !d.id && (!d.number.trim() || d.number === autoNum) ? { ...d, number: data } : d));
+    });
+    return () => { live = false; };
+  }, [type, doc?.id, docYear]); // eslint-disable-line
   if (err) return <div className="error-box">{err}</div>;
   if (!doc) return <div className="loading">جارٍ التحميل…</div>;
   if (!canView('doc_' + type)) return <div className="empty">لا تملك صلاحية عرض {DOC_TYPES[type].plural}.</div>;
@@ -222,7 +235,7 @@ export default function DocumentEditor() {
       amount: type === 'RV' ? num(doc.amount) : null, payment_method: type === 'RV' ? doc.payment_method : null, payment_type: type === 'RV' ? doc.payment_type : null,
       cheque_no: type === 'RV' ? doc.cheque_no : null, bank_name: type === 'RV' ? doc.bank_name : null, invoice_ref: type === 'RV' && !doc.invoice_id ? (doc.invoice_ref || '').trim() || null : null, description: doc.description || null, received_by: doc.received_by || null, attachment_path: attachment,
     };
-    if (doc.number.trim()) row.number = doc.number.trim();
+    if (doc.number.trim() && (doc.id || doc.number.trim() !== autoNum)) row.number = doc.number.trim();
     const saved = doc.id ? await q(supabase.from('documents').update(row).eq('id', doc.id).select().single())
       : await q(supabase.from('documents').insert(row).select().single());
     if (type !== 'RV') {
@@ -288,7 +301,7 @@ export default function DocumentEditor() {
           <div className="card">
             <h2>البيانات الأساسية</h2>
             <div className="g2">
-              <Field label={`رقم ${T.ar} (يُعدَّل يدوياً)`} hint={doc.id ? 'غيّره ثم اضغط حفظ أو إصدار' : 'اتركه فارغاً للترقيم التلقائي، أو اكتب الرقم الذي تريده'}><input value={doc.number} onChange={(e) => set('number', e.target.value)} dir="ltr" disabled={dis} placeholder={`${today().slice(0, 4)}-${type}0001`} /></Field>
+              <Field label={`رقم ${T.ar} (يُعدَّل يدوياً)`} hint={doc.id ? 'غيّره ثم اضغط حفظ أو إصدار' : autoNum && doc.number === autoNum ? 'رقم تلقائي — يمكنك تغييره' : 'اكتب الرقم الذي تريده، أو اتركه فارغاً للترقيم التلقائي'}><input value={doc.number} onChange={(e) => set('number', e.target.value)} dir="ltr" disabled={dis} placeholder={`${today().slice(0, 4)}-${type}0001`} /></Field>
               <Field label="التاريخ"><input type="date" value={doc.doc_date} onChange={(e) => set('doc_date', e.target.value)} disabled={dis} /></Field>
             </div>
             {type === 'RV' && lists.invoices.length > 0 && (
