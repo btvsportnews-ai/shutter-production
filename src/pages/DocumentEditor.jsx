@@ -230,6 +230,15 @@ export default function DocumentEditor() {
     setVersions((v) => [{ id: Math.random(), version: n, pdf_path: path, issued_at: new Date().toISOString() }, ...v]);
     downloadBlob(blob, `${safeFileName(`${d.number} ${d.client_name}`)}.pdf`);
   }
+  const removeDoc = () => run(async () => {
+    if (type === 'INV') {
+      const rv = await q(supabase.from('documents').select('id').eq('type', 'RV').eq('invoice_id', doc.id).neq('status', 'cancelled'));
+      if (rv.length) throw new Error(`لا يمكن حذف هذه الفاتورة لأن عليها ${rv.length === 1 ? 'سند قبض' : rv.length + ' سندات قبض'}. احذف السندات أو ألغِها أولاً.`);
+    }
+    await q(supabase.from('documents').delete().eq('id', doc.id));
+    for (const p of new Set([doc.attachment_path, doc.pdf_path, ...versions.map((v) => v.pdf_path)].filter(Boolean))) { try { await removeFile(p); } catch { /* يبقى الملف إن تعذّر حذفه */ } }
+    nav(`/documents?type=${type}`);
+  }, 'تم حذف المستند.');
   const setStatus = (s) => run(async () => { const u = await q(supabase.from('documents').update({ status: s }).eq('id', doc.id).select().single()); setDoc((x) => ({ ...x, ...u, amount: x.amount })); }, 'تم تحديث الحالة.');
   const setLock = (l) => run(async () => { const u = await q(supabase.from('documents').update({ locked: l }).eq('id', doc.id).select().single()); setDoc((x) => ({ ...x, ...u, amount: x.amount })); }, l ? 'تم قفل المستند.' : 'تم فتح المستند للتعديل.');
 
@@ -348,7 +357,7 @@ export default function DocumentEditor() {
                 {editable && doc.status !== 'cancelled' && <ConfirmButton className="btn sm danger" confirmText="تأكيد الإلغاء؟" onConfirm={() => setStatus('cancelled')}>إلغاء المستند</ConfirmButton>}
                 {editable && doc.status === 'cancelled' && <ConfirmButton className="btn sm dark" confirmText="تأكيد إرجاع المستند؟" onConfirm={() => setStatus(doc.status_before_cancel || (doc.issued_at ? (type === 'PQ' ? 'sent' : 'issued') : 'draft'))}>إرجاع الإلغاء</ConfirmButton>}
                 {profile.role === 'admin' && <button className="btn sm" onClick={() => setLock(!doc.locked)}>{doc.locked ? 'فتح القفل' : 'قفل المستند'}</button>}
-                {editable && doc.status === 'draft' && !versions.length && <ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('documents').delete().eq('id', doc.id)); nav(`/documents?type=${type}`); }, 'تم حذف المسودة.')}>حذف المسودة</ConfirmButton>}
+                {editable && <ConfirmButton confirmText="تأكيد الحذف النهائي؟" onConfirm={removeDoc}>حذف المستند</ConfirmButton>}
               </div>
               {versions.length > 0 && <>
                 <h3>النسخ الصادرة</h3>
