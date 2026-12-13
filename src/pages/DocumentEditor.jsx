@@ -9,6 +9,27 @@ import { documentPdf, downloadBlob, printDocument } from '../docs/pdf';
 import { docTone } from './Documents';
 
 const emptyItem = () => ({ title: '', details: '', note: '', qty: '1', unit_price: '' });
+const blankItems = (items) => !items || items.every((i) => !i.title.trim() && !i.details.trim() && !i.note.trim() && !String(i.unit_price).trim());
+
+// بنود مستند جديد من مشروع: تُنسخ كاملة (العنوان والتفاصيل والملاحظة والكمية والسعر) من آخر مستند مناسب في المشروع،
+// وإن لم يوجد تُبنى من اسم المشروع ووصفه وقيمته
+async function itemsFromProject(p, type, withValue) {
+  const prefer = { PQ: [['PQ', ['cancelled']], ['INV', ['cancelled']]], INV: [['PQ', ['rejected', 'cancelled', 'expired']], ['INV', ['cancelled']], ['PQ', ['cancelled']]], DN: [['INV', ['cancelled']], ['PQ', ['rejected', 'cancelled', 'expired']], ['DN', ['cancelled']]] }[type] || [];
+  const docs = prefer.length ? await q(supabase.from('documents').select('id,type,status,created_at').eq('project_id', p.id).order('created_at', { ascending: false })) : [];
+  for (const [t, bad] of prefer) {
+    const src = docs.find((x) => x.type === t && !bad.includes(x.status));
+    if (!src) continue;
+    const items = await q(supabase.from('document_items').select('*').eq('document_id', src.id).order('position'));
+    if (!items.length) continue;
+    return { items: items.map((i) => ({ title: i.title || '', details: i.details || '', note: i.note || '', qty: String(i.qty ?? '1'), qty_label: i.qty_label, unit_price: i.unit_price === null ? '' : String(i.unit_price) })), source: src };
+  }
+  let price = '';
+  if (withValue && (type === 'PQ' || type === 'INV')) {
+    const v = await q(supabase.from('project_values').select('agreed_value').eq('project_id', p.id).maybeSingle());
+    if (v && Number(v.agreed_value) > 0) price = String(Number(v.agreed_value));
+  }
+  return { items: [{ ...emptyItem(), title: p.name || '', details: p.description || '', unit_price: price }], source: null };
+}
 
 function blankDoc(type, settings) {
   return {
@@ -67,10 +88,11 @@ export default function DocumentEditor() {
           if (proj) {
             const p = await q(supabase.from('projects').select('*').eq('id', proj).single());
             d.project_id = p.id;
-            // عرض سعر أو فاتورة جديدة من المشروع: يبدأ بقيمة المشروع حتى تتطابق القيمتان
-            if (!from && (type === 'PQ' || type === 'INV')) {
-              const v = canView('finance') ? await q(supabase.from('project_values').select('agreed_value').eq('project_id', p.id).maybeSingle()) : null;
-              d.items = [{ ...emptyItem(), title: p.name, details: p.description || '', unit_price: v && Number(v.agreed_value) > 0 ? String(Number(v.agreed_value)) : '' }];
+            // مستند جديد من المشروع: ينسخ بنود آخر مستند في المشروع بتفاصيلها، أو اسم المشروع ووصفه وقيمته
+            if (!from && type !== 'RV') {
+              const r = await itemsFromProject(p, type, canView('finance'));
+              d.items = r.items;
+              if (r.source && r.source.type === 'PQ' && type === 'INV') d.source_document_id = r.source.id;
             }
             if (p.client_id) {
               const c = await q(supabase.from('clients').select('*').eq('id', p.client_id).maybeSingle());
@@ -230,6 +252,15 @@ export default function DocumentEditor() {
     setVersions((v) => [{ id: Math.random(), version: n, pdf_path: path, issued_at: new Date().toISOString() }, ...v]);
     downloadBlob(blob, `${safeFileName(`${d.number} ${d.client_name}`)}.pdf`);
   }
+  const pickProject = (pid) => {
+    set('project_id', pid);
+    if (!pid || doc.id || type === 'RV' || !blankItems(doc.items)) return;
+    run(async () => {
+      const p = await q(supabase.from('projects').select('*').eq('id', pid).single());
+      const r = await itemsFromProject(p, type, canView('finance'));
+      setDoc((d) => (d.project_id === pid && blankItems(d.items) ? { ...d, items: r.items, source_document_id: r.source && r.source.type === 'PQ' && type === 'INV' ? r.source.id : d.source_document_id } : d));
+    });
+  };
   const removeDoc = () => run(async () => {
     if (type === 'INV') {
       const rv = await q(supabase.from('documents').select('id').eq('type', 'RV').eq('invoice_id', doc.id).neq('status', 'cancelled'));
@@ -280,7 +311,7 @@ export default function DocumentEditor() {
               <Field label="المدينة"><input value={doc.client_city || ''} onChange={(e) => set('client_city', e.target.value)} disabled={dis} /></Field>
             </div>
             {canView('projects') && (
-              <Field label="المشروع المرتبط"><select value={doc.project_id || ''} onChange={(e) => set('project_id', e.target.value || null)} disabled={dis}><option value="">— بدون مشروع —</option>{clientProjects.map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
+              <Field label="المشروع المرتبط"><select value={doc.project_id || ''} onChange={(e) => pickProject(e.target.value || null)} disabled={dis}><option value="">— بدون مشروع —</option>{clientProjects.map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
             )}
           </div>
 
