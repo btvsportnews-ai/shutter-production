@@ -170,7 +170,9 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--dark
 .item{border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;margin-bottom:10px;background:var(--field)}
 .item input,.item textarea{background:#fff}
 .item-head{display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:6px}
-.item-head span{margin-inline-end:auto}
+.item-head span{margin-inline-end:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.item-head .grip{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:20px;line-height:1;color:var(--mute)}
+.item.drag{opacity:.45}.item.dropb{box-shadow:0 -4px 0 var(--gold)}.item.dropa{box-shadow:0 4px 0 var(--gold)}
 .item-head button{border:1px solid var(--line);background:#fff;border-radius:8px;min-width:40px;min-height:40px;cursor:pointer}
 .editor-acts{position:sticky;bottom:0;background:var(--bg);padding:12px 0;display:flex;gap:8px;flex-wrap:wrap;z-index:5}
 .preview-wrap{position:sticky;top:76px}
@@ -196,13 +198,16 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--dark
 .dc{padding-left:7px;margin-top:18px;font-size:14px;line-height:1.6}
 .dc b{font-weight:700}.dc .cn{color:#13264a;font-weight:700}
 .dtb{width:100%;border-collapse:collapse;margin-top:30px;font-size:14px;table-layout:fixed}
-.dtb th,.dtb td{border:1px solid #000;padding:8px 7px;text-align:center;vertical-align:middle;word-wrap:break-word}
+.dtb{border:1px solid #000}
+.dtb th,.dtb td{border:0;border-left:1px solid #000;border-right:1px solid #000;padding:8px 7px;text-align:center;vertical-align:middle;word-wrap:break-word}
 .dtb thead th{background:#141b22;color:#fff;font-weight:700;height:52px}
 .dtb td.it{text-align:center;vertical-align:middle;padding:9px 7px}
 .dtb .t{font-weight:700}.dtb .ds{white-space:pre-line;line-height:1.55}
 .dtb .nt{margin-top:26px;white-space:pre-line}.dtb .nt b{display:block}
 .dtb tr.st td.l{font-weight:700}
 .dtb tr.tt td{background:#141b22;color:#fff;font-weight:700;height:56px}
+.dtb thead th,.dtb tr.tt td{border:1px solid #141b22}
+.dtb thead tr,.dtb tr.tt{background:#141b22}
 .dtb [dir=rtl]{text-align:center}
 .blk{padding-left:7px}
 .terms{margin-top:22px;font-size:13.5px}

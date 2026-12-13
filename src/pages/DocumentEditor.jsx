@@ -35,6 +35,8 @@ export default function DocumentEditor() {
   const [rvFile, setRvFile] = useState(null);
   const [err, setErr] = useState(null);
   const [pages, setPages] = useState(1);
+  const itemsBox = useRef(null);
+  const [drag, setDrag] = useState(null);
 
   // ---------- التحميل ----------
   useEffect(() => {
@@ -140,6 +142,28 @@ export default function DocumentEditor() {
 
   const set = (k, v) => setDoc((d) => ({ ...d, [k]: v }));
   const setItem = (i, k, v) => setDoc((d) => ({ ...d, items: d.items.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
+  const startDrag = (i, e) => {
+    e.preventDefault();
+    const g = e.currentTarget; try { g.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    let sc = document.scrollingElement;
+    for (let p = itemsBox.current?.parentElement; p; p = p.parentElement) { const s = getComputedStyle(p).overflowY; if ((s === 'auto' || s === 'scroll') && p.scrollHeight > p.clientHeight) { sc = p; break; } }
+    let to = i; setDrag({ from: i, to: i });
+    const mv = (ev) => {
+      const its = [...itemsBox.current.querySelectorAll(':scope > .item')];
+      let t = its.length;
+      for (let j = 0; j < its.length; j++) { const r = its[j].getBoundingClientRect(); if (ev.clientY < r.top + r.height / 2) { t = j; break; } }
+      to = t; setDrag({ from: i, to: t });
+      const r = sc === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : sc.getBoundingClientRect();
+      if (ev.clientY < r.top + 60) sc.scrollTop -= 14; else if (ev.clientY > r.bottom - 60) sc.scrollTop += 14;
+    };
+    const up = () => {
+      g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+      setDrag(null);
+      const t = to > i ? to - 1 : to;
+      if (t !== i) setDoc((d) => { const L = [...d.items]; const [x] = L.splice(i, 1); L.splice(t, 0, x); return { ...d, items: L }; });
+    };
+    g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+  };
   const moveItem = (i, dir) => setDoc((d) => { const L = [...d.items]; const j = i + dir; if (j < 0 || j >= L.length) return d; [L[i], L[j]] = [L[j], L[i]]; return { ...d, items: L }; });
   const pickClient = (cid) => {
     const c = lists.clients.find((x) => x.id === cid);
@@ -270,9 +294,11 @@ export default function DocumentEditor() {
           ) : (
             <div className="card">
               <h2>البنود</h2>
+              {!dis && doc.items.length > 1 && <p className="note" style={{ marginTop: 0 }}>لتغيير الترتيب: اسحب البند من زر ⠿ لأعلى أو لأسفل، أو استخدم الأسهم.</p>}
+              <div ref={itemsBox}>
               {doc.items.map((it, i) => (
-                <div className="item" key={i}>
-                  <div className="item-head"><span>البند {String(i + 1).padStart(3, '0')}</span>
+                <div className={'item' + (drag && drag.from === i ? ' drag' : '') + (drag && drag.to === i && drag.from !== i ? ' dropb' : '') + (drag && drag.to === doc.items.length && i === doc.items.length - 1 && drag.from !== i ? ' dropa' : '')} key={i}>
+                  <div className="item-head">{!dis && doc.items.length > 1 && <button type="button" className="grip" onPointerDown={(e) => startDrag(i, e)} aria-label="اسحب لتغيير ترتيب البند" title="اسحب لأعلى أو لأسفل">⠿</button>}<span>البند {String(i + 1).padStart(3, '0')}{it.title ? ' — ' + it.title : ''}</span>
                     {!dis && <><button onClick={() => moveItem(i, -1)} aria-label="للأعلى">↑</button><button onClick={() => moveItem(i, 1)} aria-label="للأسفل">↓</button><button onClick={() => setDoc((d) => ({ ...d, items: d.items.length > 1 ? d.items.filter((_, j) => j !== i) : [emptyItem()] }))} aria-label="حذف">✕</button></>}
                   </div>
                   <Field label="عنوان الخدمة"><input value={it.title} onChange={(e) => setItem(i, 'title', e.target.value)} disabled={dis} placeholder="Short Video" /></Field>
@@ -284,6 +310,7 @@ export default function DocumentEditor() {
                   </div>
                 </div>
               ))}
+              </div>
               {!dis && <button className="btn" style={{ width: '100%', borderStyle: 'dashed' }} onClick={() => setDoc((d) => ({ ...d, items: [...d.items, emptyItem()] }))}>+ إضافة بند</button>}
               <p style={{ margin: '10px 0 0', fontWeight: 800 }}>الإجمالي: <span className="num">{money(total)} د.ب</span></p>
             </div>
