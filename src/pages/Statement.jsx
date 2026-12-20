@@ -50,7 +50,7 @@ export default function Statement() {
     const rows = D.inv
       .filter((i) => i.client_id === client && i.payment_status !== 'cancelled' && Number(i.balance) > 0.0005 && i.doc_date <= asof)
       .map((i) => ({
-        ...i, pqDoc: pqFor(i), pq: pqFor(i)?.number || '', dns: dnFor(i), invDoc: byId[i.id], project: pm[i.project_id]?.name || '', projectNo: pm[i.project_id]?.number || '',
+        ...i, pqDoc: pqFor(i), pq: pqFor(i)?.number || '', dns: dnFor(i), dn: dnFor(i).map((x) => x.number), invDoc: byId[i.id], project: pm[i.project_id]?.name || '', projectNo: pm[i.project_id]?.number || '',
         days: Math.max(0, Math.round((new Date(asof) - new Date(i.doc_date)) / 864e5)),
       }));
     const total_due = Math.round(rows.reduce((a, r) => a + Number(r.balance), 0) * 1000) / 1000;
@@ -85,10 +85,10 @@ export default function Statement() {
     try { downloadBlob(await pagesToPdf([...s.querySelectorAll('.pg')]), `${fname}.pdf`); } finally { s.innerHTML = ''; }
   });
   const excel = () => run(async () => {
-    const head = ['رقم الفاتورة', 'رقم عرض السعر', 'تاريخ الفاتورة', 'المشروع', 'قيمة الفاتورة', 'المدفوع', 'المتبقي', 'عدد الأيام', 'حالة التحصيل'];
-    const body = data.rows.map((r) => [r.number, r.pq, uiDate(r.doc_date), [r.projectNo, r.project].filter(Boolean).join(' — '), Number(r.total), Number(r.paid), Number(r.balance), r.days, PAYMENT_STATUS[r.payment_status]]);
-    const ws = XLSX.utils.aoa_to_sheet([[`Shutter Production — طلب مستحقات: ${data.c.name}`], [`حتى تاريخ ${uiDate(asof)}`], [], head, ...body, ['الإجمالي المستحق', '', '', '', '', '', data.total_due]]);
-    ws['!cols'] = [16, 16, 13, 34, 13, 12, 13, 10, 14].map((wch) => ({ wch }));
+    const head = ['رقم الفاتورة', 'رقم عرض السعر', 'رقم إشعار التسليم', 'تاريخ الفاتورة', 'المشروع', 'قيمة الفاتورة', 'المدفوع', 'المتبقي', 'عدد الأيام', 'حالة التحصيل'];
+    const body = data.rows.map((r) => [r.number, r.pq, r.dn.join('، '), uiDate(r.doc_date), [r.projectNo, r.project].filter(Boolean).join(' — '), Number(r.total), Number(r.paid), Number(r.balance), r.days, PAYMENT_STATUS[r.payment_status]]);
+    const ws = XLSX.utils.aoa_to_sheet([[`Shutter Production — طلب مستحقات: ${data.c.name}`], [`حتى تاريخ ${uiDate(asof)}`], [], head, ...body, ['الإجمالي المستحق', '', '', '', '', '', '', data.total_due]]);
+    ws['!cols'] = [16, 16, 18, 13, 34, 13, 12, 13, 10, 14].map((wch) => ({ wch }));
     const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, 'المستحقات');
     downloadBlob(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${fname}.xlsx`);
@@ -149,9 +149,9 @@ export default function Statement() {
                 </div>
                 <div className="table-wrap" style={{ marginBottom: 16 }}>
                   <table className="tbl">
-                    <thead><tr><th>رقم الفاتورة</th><th>رقم عرض السعر</th><th>التاريخ</th><th>المشروع</th><th className="n">قيمة الفاتورة</th><th className="n">المدفوع</th><th className="n">المتبقي</th><th className="n">الأيام</th></tr></thead>
-                    <tbody>{data.rows.map((r) => <tr key={r.id}><td data-l="رقم الفاتورة"><Link to={`/documents/${r.id}`}>{r.number}</Link></td><td data-l="رقم عرض السعر">{r.pq || '—'}</td><td data-l="التاريخ">{uiDate(r.doc_date)}</td><td data-l="المشروع">{[r.projectNo, r.project].filter(Boolean).join(' — ')}</td><td className="n" data-l="قيمة الفاتورة">{money(r.total)}</td><td className="n" data-l="المدفوع">{money(r.paid)}</td><td className="n" data-l="المتبقي"><b>{money(r.balance)}</b></td><td className="n" data-l="الأيام">{r.days}</td></tr>)}</tbody>
-                    <tfoot><tr><td colSpan={6}>الإجمالي المستحق</td><td className="n"><b>{money(data.total_due)}</b></td><td /></tr></tfoot>
+                    <thead><tr><th>رقم الفاتورة</th><th>رقم عرض السعر</th><th>رقم إشعار التسليم</th><th>التاريخ</th><th>المشروع</th><th className="n">قيمة الفاتورة</th><th className="n">المدفوع</th><th className="n">المتبقي</th><th className="n">الأيام</th></tr></thead>
+                    <tbody>{data.rows.map((r) => <tr key={r.id}><td data-l="رقم الفاتورة"><Link to={`/documents/${r.id}`}><span className="num">{r.number}</span></Link></td><td data-l="رقم عرض السعر">{r.pq ? <span className="num">{r.pq}</span> : '—'}</td><td data-l="رقم إشعار التسليم">{r.dn.length ? r.dn.map((n) => <div key={n} className="num">{n}</div>) : '—'}</td><td data-l="التاريخ">{uiDate(r.doc_date)}</td><td data-l="المشروع">{r.projectNo && <span className="num">{r.projectNo}</span>}{r.projectNo && r.project ? ' — ' : ''}{r.project}</td><td className="n" data-l="قيمة الفاتورة">{money(r.total)}</td><td className="n" data-l="المدفوع">{money(r.paid)}</td><td className="n" data-l="المتبقي"><b>{money(r.balance)}</b></td><td className="n" data-l="الأيام">{r.days}</td></tr>)}</tbody>
+                    <tfoot><tr><td colSpan={7}>الإجمالي المستحق</td><td className="n"><b>{money(data.total_due)}</b></td><td /></tr></tfoot>
                   </table>
                 </div>
                 <div className="preview" ref={pvw} aria-label="معاينة طلب المستحقات"><div className="preview-inner" ref={pv} /></div>
