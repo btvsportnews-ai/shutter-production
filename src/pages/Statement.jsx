@@ -42,8 +42,11 @@ export default function Statement() {
       const pqs = D.docs.filter((x) => x.type === 'PQ' && x.project_id === i.project_id && !['cancelled', 'rejected'].includes(x.status)).sort((a, b) => b.created_at.localeCompare(a.created_at));
       return pqs[0] || null;
     };
-    // إشعارات التسليم: المنشأة من الفاتورة، أو التابعة لنفس المشروع
-    const dnFor = (i) => D.docs.filter((x) => x.type === 'DN' && x.status !== 'cancelled' && (x.source_document_id === i.id || (i.project_id && x.project_id === i.project_id)));
+    // إشعارات التسليم: المنشأة من الفاتورة أو من عرض سعرها، أو التابعة لنفس المشروع
+    const dnFor = (i) => {
+      const pq = pqFor(i);
+      return D.docs.filter((x) => x.type === 'DN' && x.status !== 'cancelled' && (x.source_document_id === i.id || (pq && x.source_document_id === pq.id) || (i.project_id && x.project_id === i.project_id)));
+    };
     const rows = D.inv
       .filter((i) => i.client_id === client && i.payment_status !== 'cancelled' && Number(i.balance) > 0.0005 && i.doc_date <= asof)
       .map((i) => ({

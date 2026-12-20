@@ -82,7 +82,7 @@ export default function DocumentEditor() {
             Object.assign(d, { client_id: src.client_id, client_name: src.client_name, client_country: src.client_country, client_city: src.client_city, project_id: src.project_id });
             if (type !== 'RV') d.items = items.length ? items.map((i) => ({ title: i.title, details: i.details, note: i.note, qty: String(i.qty), qty_label: i.qty_label, unit_price: i.unit_price === null ? '' : String(i.unit_price) })) : d.items;
             if (src.type === type) Object.assign(d, { terms: src.terms, show_stamp: src.show_stamp, show_signature: src.show_signature, show_prices: src.show_prices, show_bank: src.show_bank });
-            if (src.type === 'PQ' && type === 'INV') d.source_document_id = src.id;
+            if ((src.type === 'PQ' && type === 'INV') || (type === 'DN' && src.type !== 'DN')) d.source_document_id = src.id;
             if (src.type === 'INV' && type === 'RV') { d.invoice_id = src.id; }
           }
           if (proj) {
