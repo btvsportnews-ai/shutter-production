@@ -25,9 +25,23 @@ function blocks(d, S, B) {
   const st = d.show_stamp ? `<img class="stp" src="${B.stamp}" alt="">` : '';
   const sg = d.show_signature ? `<img class="sg" src="${B.signature}" alt="">` : '';
   const ss = st || sg ? `<div class="ss">${st}${sg}</div>` : '';
-  const T = DOC_TYPES[d.type];
+  const T = d.type === 'SOA' ? { en: 'Statement of Account', for: 'Statement For:' } : DOC_TYPES[d.type];
   const num_ = d.number || '— رقم تلقائي —';
   out.push({ h: `<div class="dt">${T.en}</div><div class="dm"><div>${esc(num_)}</div><div>${docDate(d.doc_date)}</div></div><div class="dc">${T.for ? `<b>${T.for}</b><br>` : ''}<span class="cn">${esc(d.client_name)}</span><br>${d.client_country ? `<b>${esc(d.client_country)}</b>${d.client_city ? ', ' : ''}` : ''}${esc(d.client_city || '')}</div>` });
+
+  if (d.type === 'SOA') {
+    const rows = d.rows || [];
+    const cell = (s) => `<td${hasArabic(s) ? ' dir="rtl"' : ''}>${esc(s)}</td>`;
+    out.push({
+      table: true,
+      head: `<thead><tr class="soah"><th style="width:92px">Invoice No.</th><th style="width:92px">Quotation No.</th><th style="width:72px">Inv. Date</th><th>Project</th><th style="width:78px">Amount</th><th style="width:70px">Paid</th><th style="width:88px">Balance (BD)</th></tr></thead>`,
+      rows: rows.map((r) => `<tr class="soa">${cell(r.number)}${cell(r.pq || '—')}<td>${docDate(r.doc_date)}</td>${cell(r.project || '')}<td>${money(r.total)}</td><td>${money(r.paid)}</td><td><b>${money(r.balance)}</b></td></tr>`),
+      foot: `<tr class="tt"><td colspan="6" style="text-align:right">Total Outstanding:</td><td>${money(d.total_due)} BD</td></tr>`,
+    });
+    out.push({ h: `<div class="rvx blk"><p><b>Amount in words:</b> ${esc(amountInWordsEn(d.total_due))}</p><p class="ar" dir="rtl"><b>المبلغ كتابةً:</b> ${esc(amountInWordsAr(d.total_due))}</p><p>Kindly arrange the settlement of the above outstanding invoices at your earliest convenience.</p></div>` });
+    out.push({ h: `<div class="blk invend">${ss}<div class="ib1"><div class="ty">Thank you for your business!</div><div class="bank"><div>${esc(S.acc_name)}</div><div class="ar">اسم صاحب الحساب</div><div>${esc(S.acc_no)}</div><div class="ar">رقم الحساب</div><div>${esc(S.iban)}</div><div class="ar">رقم الحساب (IBAN)</div></div></div></div>` });
+    return out;
+  }
 
   if (d.type === 'RV') {
     const lines = [PAY_TYPES_EN[d.payment_type] || '', d.description || '', d.project_number ? `Project: ${d.project_number}` : '', d.invoice_number ? `Invoice: ${d.invoice_number}` : ''].filter(Boolean);

@@ -78,6 +78,7 @@ export function ClientDetail() {
         <Page title={d.c.name} sub={[d.c.organization, d.c.contact_person, d.c.phone].filter(Boolean).join(' · ')}
           actions={<>
             {canEdit('projects') && <Link className="btn pri" to={`/projects?new=1&client=${id}`}>+ مشروع لهذا العميل</Link>}
+            {canView('doc_INV') && <Link className="btn" to={`/statement?client=${id}`}>طلب مستحقات</Link>}
             {canEdit('clients') && <button className="btn" onClick={() => setEdit(true)}>تعديل</button>}
             {canEdit('clients') && <ConfirmButton onConfirm={() => run(async () => { await q(supabase.from('clients').delete().eq('id', id)); nav('/clients'); }, 'تم حذف العميل.')} />}
           </>}>

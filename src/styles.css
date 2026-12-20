@@ -269,3 +269,7 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--dark
 }
 .tabs button{flex:none}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat{padding:12px}.content{padding-top:16px}.quick{gap:6px}.quick .btn{padding:8px 10px}}
+
+/* طلب المستحقات (كشف حساب) */
+.dtb tr.soa td{font-size:12px;padding:9px 4px;height:auto}
+.dtb tr.soah th{font-size:12.5px;padding:8px 4px}

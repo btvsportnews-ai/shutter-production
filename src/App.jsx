@@ -17,6 +17,7 @@ import Documents from './pages/Documents';
 import DocumentEditor from './pages/DocumentEditor';
 import Receipts from './pages/Receipts';
 import Reports from './pages/Reports';
+import Statement from './pages/Statement';
 import Users from './pages/Users';
 import Settings from './pages/Settings';
 
@@ -28,6 +29,7 @@ const NAV = [
   ['/finance', 'المالية', 'money', 'finance'],
   ['/documents', 'المستندات', 'doc', ['doc_PQ', 'doc_INV', 'doc_DN', 'doc_RV']],
   ['/receipts', 'الإيصالات', 'receipt', ['expenses', 'doc_RV']],
+  ['/statement', 'طلب مستحقات', 'receipt', 'doc_INV'],
   ['/reports', 'التقارير', 'chart', 'reports'],
   ['/users', 'المستخدمون والصلاحيات', 'users', 'users'],
   ['/settings', 'الإعدادات', 'cog', 'settings'],
@@ -164,6 +166,7 @@ export default function App() {
         <Route path="/documents/new" element={<DocumentEditor />} />
         <Route path="/documents/:id" element={<DocumentEditor />} />
         <Route path="/receipts" element={<Guard m={['expenses', 'doc_RV']}><Receipts /></Guard>} />
+        <Route path="/statement" element={<Guard m="doc_INV"><Statement /></Guard>} />
         <Route path="/reports" element={<Guard m="reports"><Reports /></Guard>} />
         <Route path="/users" element={<Guard m="users"><Users /></Guard>} />
         <Route path="/settings" element={<Guard m="settings"><Settings /></Guard>} />
