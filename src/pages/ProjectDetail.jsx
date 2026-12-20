@@ -12,6 +12,7 @@ export default function ProjectDetail() {
   const { canEdit, canView } = useApp();
   const nav = useNavigate();
   const [tab, setTab] = useState('overview');
+  const [linking, setLinking] = useState(false);
   const [edit, setEdit] = useState(false);
   const [run] = useRun();
   const st = useLoad(async () => {
@@ -75,14 +76,16 @@ export default function ProjectDetail() {
           {tab === 'finance' && <ProjectFinance project={d.p} fin={d.fin} docs={d.docs} reload={st.reload} />}
           {tab === 'docs' && (
             <div className="card">
-              <div className="card-head"><h2>مستندات المشروع</h2><div className="row">{docTypes.map((t) => <Link key={t} className="btn sm" to={`/documents/new?type=${t}&project=${id}`}>+ {DOC_TYPES[t].ar}</Link>)}</div></div>
+              <div className="card-head"><h2>مستندات المشروع</h2><div className="row">{docTypes.map((t) => <Link key={t} className="btn sm" to={`/documents/new?type=${t}&project=${id}`}>+ {DOC_TYPES[t].ar}</Link>)}{docTypes.length > 0 && <button className="btn sm dark" onClick={() => setLinking(true)}>ربط مستند موجود</button>}</div></div>
+              {linking && <LinkDocs project={d.p} types={docTypes} onClose={() => setLinking(false)} onDone={() => { setLinking(false); st.reload(); }} />}
               {d.docs.length ? <Table rows={d.docs} onRow={(x) => nav(`/documents/${x.id}`)} cols={[
                 { k: 'type', l: 'النوع', r: (x) => DOC_TYPES[x.type].ar },
                 { k: 'number', l: 'الرقم', r: (x) => <span className="num">{x.number}</span> },
                 { k: 'doc_date', l: 'التاريخ', r: (x) => uiDate(x.doc_date) },
                 { k: 'total', l: 'المبلغ', num: true, r: (x) => money(x.total) },
                 { k: 'status', l: 'الحالة', r: (x) => <Badge>{DOC_STATUS[x.status]}</Badge> },
-              ]} /> : <p className="muted">لا توجد مستندات لهذا المشروع.</p>}
+                docTypes.length > 0 && { k: 'unlink', l: '', r: (x) => docTypes.includes(x.type) && <button className="btn sm" title="إزالة المستند من هذا المشروع دون حذفه" onClick={(e) => { e.stopPropagation(); run(async () => { await q(supabase.from('documents').update({ project_id: null }).eq('id', x.id)); st.reload(); }, 'تم فك ربط المستند.'); }}>فك الربط</button> },
+              ].filter(Boolean)} /> : <p className="muted">لا توجد مستندات لهذا المشروع.</p>}
             </div>
           )}
           {tab === 'files' && <Attachments projectId={id} />}
@@ -276,5 +279,56 @@ function Attachments({ projectId }) {
         </ul>
       </Loader>
     </div>
+  );
+}
+
+// ربط مستندات صادرة يدوياً (بدون مشروع) بهذا المشروع
+function LinkDocs({ project, types, onClose, onDone }) {
+  const [type, setType] = useState(types.includes('PQ') ? 'PQ' : types[0]);
+  const [search, setSearch] = useState('');
+  const [sel, setSel] = useState([]);
+  const [run, busy] = useRun();
+  const st = useLoad(() => q(supabase.from('documents').select('id,type,number,doc_date,client_id,client_name,project_id,total,amount,status').order('doc_date', { ascending: false })).then((r) => r.filter((x) => !x.project_id)), []);
+  const s = search.trim().toLowerCase();
+  const rows = (st.data || [])
+    .filter((x) => x.type === type && (!s || `${x.number} ${x.client_name}`.toLowerCase().includes(s)))
+    .sort((a, b) => (b.client_id === project.client_id) - (a.client_id === project.client_id));
+  const toggle = (idv) => setSel((v) => (v.includes(idv) ? v.filter((x) => x !== idv) : [...v, idv]));
+  const link = () => run(async () => {
+    for (const x of (st.data || []).filter((r) => sel.includes(r.id))) {
+      const upd = { project_id: project.id };
+      if (!x.client_id && project.client_id) upd.client_id = project.client_id;
+      await q(supabase.from('documents').update(upd).eq('id', x.id));
+    }
+    onDone();
+  }, sel.length === 1 ? 'تم ربط المستند بالمشروع.' : `تم ربط ${sel.length} مستندات بالمشروع.`);
+  return (
+    <Modal wide title={`ربط مستند موجود بالمشروع ${project.number}`} onClose={onClose}
+      footer={<><button className="btn pri" onClick={link} disabled={busy || !sel.length}>{busy ? 'لحظة…' : `ربط ${sel.length ? `(${sel.length})` : ''}`}</button><button className="btn" onClick={onClose}>إلغاء</button></>}>
+      <p className="note" style={{ marginTop: 0 }}>تظهر هنا المستندات غير المرتبطة بأي مشروع، ومستندات عميل هذا المشروع أولاً. بعد الربط تُحسب قيمتها في مالية المشروع.</p>
+      <div className="grid" style={{ marginBottom: 10 }}>
+        <Field label="نوع المستند"><select value={type} onChange={(e) => { setType(e.target.value); setSel([]); }}>{types.map((t) => <option key={t} value={t}>{DOC_TYPES[t].plural}</option>)}</select></Field>
+        <Field label="بحث"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="رقم المستند أو اسم العميل" /></Field>
+      </div>
+      <Loader state={st}>
+        {rows.length ? (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead><tr><th style={{ width: 36 }} /><th>الرقم</th><th>التاريخ</th><th>العميل</th><th className="n">المبلغ</th><th>الحالة</th></tr></thead>
+              <tbody>{rows.map((x) => (
+                <tr key={x.id} onClick={() => toggle(x.id)} style={{ cursor: 'pointer' }}>
+                  <td><input type="checkbox" checked={sel.includes(x.id)} onChange={() => toggle(x.id)} onClick={(e) => e.stopPropagation()} aria-label={`اختيار ${x.number}`} /></td>
+                  <td data-l="الرقم"><span className="num">{x.number}</span>{x.client_id === project.client_id && <Badge tone="ok"> نفس العميل</Badge>}</td>
+                  <td data-l="التاريخ">{uiDate(x.doc_date)}</td>
+                  <td data-l="العميل">{x.client_name}</td>
+                  <td className="n" data-l="المبلغ">{money(x.type === 'RV' ? x.amount : x.total)}</td>
+                  <td data-l="الحالة"><Badge>{DOC_STATUS[x.status]}</Badge></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="muted">لا توجد {DOC_TYPES[type].plural} غير مرتبطة بمشروع.</p>}
+      </Loader>
+    </Modal>
   );
 }
