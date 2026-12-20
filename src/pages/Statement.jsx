@@ -4,9 +4,10 @@ import * as XLSX from 'xlsx';
 import { useApp } from '../lib/auth';
 import { supabase, q } from '../lib/supabase';
 import { Page, Loader, Field, Stat, useLoad, useRun } from '../components/ui';
-import { money, uiDate, today, PAYMENT_STATUS, safeFileName } from '../lib/format';
+import { money, uiDate, today, PAYMENT_STATUS, DOC_TYPES, safeFileName } from '../lib/format';
 import { buildDocument } from '../docs/render';
-import { pagesToPdf, downloadBlob, printPages } from '../docs/pdf';
+import { pagesToPdf, downloadBlob, printPages, documentPdf } from '../docs/pdf';
+import { makeZip } from '../lib/zip';
 
 // طلب مستحقات / كشف حساب عميل: الفواتير الصادرة غير المسددة (كلياً أو جزئياً) مع رقم الفاتورة ورقم عرض السعر
 export default function Statement() {
@@ -16,12 +17,13 @@ export default function Statement() {
   const [asof, setAsof] = useState(today());
   const [stamp, setStamp] = useState(true);
   const [run, busy] = useRun();
+  const [prog, setProg] = useState('');
 
   const st = useLoad(async () => {
     const [clients, inv, docs, projects] = await Promise.all([
       q(supabase.from('clients').select('id,name,country,city').order('name')),
       q(supabase.from('invoice_balances').select('*').order('doc_date')),
-      q(supabase.from('documents').select('id,type,number,status,project_id,source_document_id,created_at').in('type', ['PQ', 'INV'])),
+      q(supabase.from('documents').select('*').in('type', ['PQ', 'INV', 'DN'])),
       q(supabase.from('projects').select('id,number,name')),
     ]);
     return { clients, inv, docs, projects };
@@ -35,15 +37,17 @@ export default function Statement() {
     // رقم عرض السعر: المرتبط بالفاتورة، وإلا آخر عرض سعر صالح في نفس المشروع
     const pqFor = (i) => {
       const inv = byId[i.id];
-      if (inv?.source_document_id && byId[inv.source_document_id]?.type === 'PQ') return byId[inv.source_document_id].number;
-      if (!i.project_id) return '';
+      if (inv?.source_document_id && byId[inv.source_document_id]?.type === 'PQ') return byId[inv.source_document_id];
+      if (!i.project_id) return null;
       const pqs = D.docs.filter((x) => x.type === 'PQ' && x.project_id === i.project_id && !['cancelled', 'rejected'].includes(x.status)).sort((a, b) => b.created_at.localeCompare(a.created_at));
-      return pqs[0]?.number || '';
+      return pqs[0] || null;
     };
+    // إشعارات التسليم: المنشأة من الفاتورة، أو التابعة لنفس المشروع
+    const dnFor = (i) => D.docs.filter((x) => x.type === 'DN' && x.status !== 'cancelled' && (x.source_document_id === i.id || (i.project_id && x.project_id === i.project_id)));
     const rows = D.inv
       .filter((i) => i.client_id === client && i.payment_status !== 'cancelled' && Number(i.balance) > 0.0005 && i.doc_date <= asof)
       .map((i) => ({
-        ...i, pq: pqFor(i), project: pm[i.project_id]?.name || '', projectNo: pm[i.project_id]?.number || '',
+        ...i, pqDoc: pqFor(i), pq: pqFor(i)?.number || '', dns: dnFor(i), invDoc: byId[i.id], project: pm[i.project_id]?.name || '', projectNo: pm[i.project_id]?.number || '',
         days: Math.max(0, Math.round((new Date(asof) - new Date(i.doc_date)) / 864e5)),
       }));
     const total_due = Math.round(rows.reduce((a, r) => a + Number(r.balance), 0) * 1000) / 1000;
@@ -86,13 +90,40 @@ export default function Statement() {
     XLSX.utils.book_append_sheet(wb, ws, 'المستحقات');
     downloadBlob(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${fname}.xlsx`);
   });
+  // ملف مضغوط: كشف المستحقات + لكل فاتورة مجلد فيه عرض السعر والفاتورة وإشعار التسليم
+  const zip = () => run(async () => {
+    const files = [];
+    const fileOf = async (doc, folder) => {
+      const items = await q(supabase.from('document_items').select('*').eq('document_id', doc.id).order('position'));
+      const rd = { ...doc, items: items.map((i) => ({ ...i, qty: String(i.qty ?? ''), unit_price: i.unit_price === null ? '' : String(i.unit_price) })), project_number: st.data.projects.find((p) => p.id === doc.project_id)?.number };
+      files.push({ name: `${folder}/${safeFileName(`${DOC_TYPES[doc.type].en} ${doc.number}`)}.pdf`, data: await documentPdf(rd, settings, brand) });
+    };
+    try {
+      setProg('كشف المستحقات…');
+      await document.fonts.ready;
+      let s = document.getElementById('doc-stage'); if (!s) { s = document.createElement('div'); s.id = 'doc-stage'; document.body.append(s); }
+      buildDocument(s, data.doc, settings, brand);
+      try { files.push({ name: `${fname}.pdf`, data: await pagesToPdf([...s.querySelectorAll('.pg')]) }); } finally { s.innerHTML = ''; }
+      const done = new Set();
+      for (const [k, r] of data.rows.entries()) {
+        const folder = safeFileName(r.number);
+        setProg(`الفاتورة ${k + 1} من ${data.rows.length}…`);
+        for (const doc of [r.pqDoc, r.invDoc, ...r.dns].filter(Boolean)) {
+          if (done.has(`${folder}/${doc.id}`)) continue; done.add(`${folder}/${doc.id}`);
+          await fileOf(doc, folder);
+        }
+      }
+      setProg('تجهيز الملف…');
+      downloadBlob(await makeZip(files), `${fname}.zip`);
+    } finally { setProg(''); }
+  }, 'تم تحميل المستندات.');
   const print = () => run(() => printPages((root) => buildDocument(root, data.doc, settings, brand)));
 
   const pick = (v) => { setClient(v); setSp(v ? { client: v } : {}, { replace: true }); };
   const has = data && data.rows.length > 0;
   return (
     <Page title="طلب مستحقات" sub="كشف بالفواتير الصادرة غير المسددة لعميل معيّن، مع رقم الفاتورة ورقم عرض السعر"
-      actions={has && <><button className="btn" onClick={excel} disabled={busy}>Excel</button><button className="btn" onClick={print} disabled={busy}>طباعة</button><button className="btn pri" onClick={pdf} disabled={busy}>{busy ? 'لحظة…' : 'تصدير PDF'}</button></>}>
+      actions={has && <><button className="btn" onClick={excel} disabled={busy}>Excel</button><button className="btn" onClick={print} disabled={busy}>طباعة</button><button className="btn" onClick={zip} disabled={busy} title="ملف واحد فيه كشف المستحقات، ولكل فاتورة: عرض السعر والفاتورة وإشعار التسليم">{prog || 'تحميل المستندات'}</button><button className="btn pri" onClick={pdf} disabled={busy}>{busy && !prog ? 'لحظة…' : 'تصدير PDF'}</button></>}>
       <Loader state={st}>
         {st.data && (
           <>
