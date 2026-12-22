@@ -13,15 +13,17 @@ export default function Dashboard() {
   const [year, setYear] = useState(+today().slice(0, 4));
   const st = useLoad(async () => {
     const projects = canView('projects') ? await q(supabase.from('projects').select('id,number,name,status,execution_date,client_id').order('created_at', { ascending: false })) : [];
-    let pf = [], docs = [], exp = [], invb = [], openPQ = [];
+    let pf = [], docs = [], exp = [], expAll = [], invb = [], qf = [], openPQ = [];
     if (fin) {
       pf = await q(supabase.from('project_finance').select('*'));
       invb = await q(supabase.from('invoice_balances').select('*'));
-      exp = (await q(supabase.from('expenses').select('amount,expense_date,paid_at,status'))).filter((e) => e.status !== 'pending').map((e) => ({ ...e, expense_date: e.paid_at || e.expense_date }));
+      expAll = await q(supabase.from('expenses').select('amount,expense_date,paid_at,status'));
+      exp = expAll.filter((e) => e.status !== 'pending').map((e) => ({ ...e, expense_date: e.paid_at || e.expense_date }));
+      qf = await q(supabase.from('quotation_finance').select('value,counted'));
     }
     if (canView('doc_INV') || canView('doc_RV')) docs = await q(supabase.from('documents').select('type,doc_date,total,status').in('type', ['INV', 'RV']).neq('status', 'cancelled'));
     if (canView('doc_PQ')) openPQ = await q(supabase.from('documents').select('id,number,client_name,total,doc_date,status').eq('type', 'PQ').in('status', ['draft', 'sent']).order('doc_date', { ascending: false }).limit(6));
-    return { projects, pf, docs, exp, invb, openPQ };
+    return { projects, pf, docs, exp, expAll, invb, qf, openPQ };
   }, []);
 
   return (
@@ -36,7 +38,10 @@ export default function Dashboard() {
 function Body({ d, fin, year, setYear }) {
   const count = (s) => d.projects.filter((p) => p.status === s).length;
   const sum = (arr, k) => arr.reduce((a, r) => a + Number(r[k] || 0), 0);
-  const invoiced = sum(d.pf, 'invoiced'), collected = sum(d.pf, 'collected'), costs = sum(d.pf, 'total_costs');
+  // الأرقام المالية من المستندات مباشرة (لا تعتمد على المشاريع): عروض الأسعار المعتمدة فقط تُحتسب
+  const live = d.invb.filter((i) => i.payment_status !== 'cancelled');
+  const approved = d.qf.filter((x) => x.counted), approvedValue = sum(approved, 'value');
+  const invoiced = sum(live, 'total'), collected = sum(d.docs.filter((x) => x.type === 'RV'), 'total'), costs = sum(d.expAll, 'amount'), pendingCosts = sum(d.expAll.filter((e) => e.status === 'pending'), 'amount');
   const outstandingInv = d.invb.filter((i) => i.payment_status !== 'cancelled').reduce((a, i) => a + Number(i.balance), 0);
   const years = [...new Set([+today().slice(0, 4), ...d.docs.map((x) => +x.doc_date.slice(0, 4)), ...d.exp.map((x) => +x.expense_date.slice(0, 4))])].sort((a, b) => b - a);
   const months = MONTHS.map((m, i) => {
@@ -60,11 +65,12 @@ function Body({ d, fin, year, setYear }) {
       </div>
       {fin && (
         <div className="stats">
-          <Stat label="إجمالي الإيرادات (الفواتير)" value={invoiced} money tone="dark" hint="الإيراد المحاسبي" />
-          <Stat label="إجمالي المصروفات والتكاليف" value={costs} money tone="bad" hint="تشمل أجور المتعاونين المستحقة" />
-          <Stat label="صافي الربح" value={collected - costs} money tone="ok" hint="المحصّل فعلاً − التكاليف (غير المحصّل لا يُحسب ربحاً)" />
+          <Stat label="عروض الأسعار المعتمدة" value={approvedValue} money tone="dark" hint={`${approved.length} عرض معتمد — الملغى والمرفوض وغير المعتمد لا يُحتسب`} />
+          <Stat label="إجمالي الإيرادات (الفواتير)" value={invoiced} money tone="dark" hint="كل الفواتير غير الملغاة" />
           <Stat label="المحصّل فعلياً" value={collected} money tone="gold" hint="من سندات القبض" />
-          <Stat label="المتبقي على العملاء" value={sum(d.pf, 'receivable')} money tone="info" hint={`منها ${money(outstandingInv)} د.ب فواتير غير محصلة`} />
+          <Stat label="المتبقي على العملاء" value={outstandingInv} money tone="info" hint="فواتير صادرة غير محصلة" />
+          <Stat label="إجمالي المصروفات والتكاليف" value={costs} money tone="bad" hint={pendingCosts ? `منها ${money(pendingCosts)} د.ب قيد الدفع` : 'كل إيصالات الصرف'} />
+          <Stat label="صافي الربح" value={collected - costs} money tone="ok" hint="المحصّل فعلاً − المصروفات (غير المحصّل لا يُحسب ربحاً)" />
           <Stat label="المبالغ غير المدفوعة للمتعاونين" value={sum(d.pf, 'collaborator_due') - sum(d.pf, 'collaborator_pending')} money tone="bad" hint={`لم تُدفع ولم تُسجَّل قيد الدفع — الإجمالي غير المصروف ${money(sum(d.pf, 'collaborator_due'))}`} />
           <Stat label="مبالغ معلّقة للمتعاونين" value={sum(d.pf, 'collaborator_pending')} money tone="gold" hint="مسجّلة «قيد الدفع» ولم تُصرف بعد" />
           <Stat label="المحصّل بعد خصم أجور المتعاونين" value={collected - sum(d.pf, 'collaborator_fees')} money tone="ok" hint={`المحصّل ${money(collected)} − أجور المتعاونين ${money(sum(d.pf, 'collaborator_fees'))}`} />

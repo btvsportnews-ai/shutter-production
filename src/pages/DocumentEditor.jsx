@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../lib/auth';
 import { supabase, q, uploadFile, openFile, removeFile } from '../lib/supabase';
-import { Page, Field, useRun, Badge, ConfirmButton, useToast } from '../components/ui';
-import { DOC_TYPES, DOC_STATUS, PAY_METHODS, PAY_TYPES, PAYMENT_STATUS, money, num, today, uiDate, safeFileName } from '../lib/format';
+import { Page, Field, useRun, useLoad, Badge, ConfirmButton, useToast } from '../components/ui';
+import { ExpenseForm } from './Receipts';
+import { DOC_TYPES, DOC_STATUS, PAY_METHODS, PAY_TYPES, PAYMENT_STATUS, EXPENSE_CATS, EXPENSE_STATUS, money, num, today, uiDate, safeFileName } from '../lib/format';
 import { buildDocument, docTotal } from '../docs/render';
 import { documentPdf, downloadBlob, printDocument } from '../docs/pdf';
 import { docTone } from './Documents';
@@ -326,6 +327,7 @@ export default function DocumentEditor() {
             {canView('projects') && (
               <Field label="المشروع المرتبط"><select value={doc.project_id || ''} onChange={(e) => pickProject(e.target.value || null)} disabled={dis}><option value="">— بدون مشروع —</option>{clientProjects.map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
             )}
+            {type === 'INV' && <QuoteLink doc={doc} disabled={dis} onPick={(x) => setDoc((d) => ({ ...d, source_document_id: x?.id || null, project_id: d.project_id || x?.project_id || null }))} />}
           </div>
 
           {type === 'RV' ? (
@@ -410,6 +412,8 @@ export default function DocumentEditor() {
             </div>
           )}
 
+          {type === 'PQ' && doc.id && canView('finance') && <QuoteFinance doc={doc} />}
+
           <div className="editor-acts">
             {editable && <button className="btn pri" disabled={busy} onClick={() => run(issue, 'تم الإصدار وحفظ نسخة PDF في النظام.')}>{busy ? 'لحظة…' : 'حفظ وإصدار PDF'}</button>}
             {editable && <button className="btn dark" disabled={busy} onClick={() => run(save, 'تم الحفظ.')}>حفظ</button>}
@@ -439,6 +443,63 @@ function InvoicePay({ id, canRV }) {
       <span>المحصّل <span className="num">{money(b.paid)}</span></span>
       <span>المتبقي <span className="num">{money(b.balance)}</span> د.ب</span>
       {canRV && Number(b.balance) > 0 && <Link className="btn sm" to={`/documents/new?type=RV&invoice=${id}`}>تسجيل دفعة</Link>}
+    </div>
+  );
+}
+
+// ربط الفاتورة بعرض السعر الذي صدرت عنه (لحساب مالية العرض)
+function QuoteLink({ doc, disabled, onPick }) {
+  const st = useLoad(() => q(supabase.from('documents').select('id,number,client_id,client_name,status,project_id,total').eq('type', 'PQ').order('created_at', { ascending: false })), []);
+  const list = (st.data || [])
+    .filter((x) => x.id === doc.source_document_id || (!['cancelled', 'rejected'].includes(x.status) && (!doc.client_id || !x.client_id || x.client_id === doc.client_id)))
+    .sort((a, b) => (b.status === 'approved') - (a.status === 'approved'));
+  return (
+    <Field label="عرض السعر المرتبط" hint="تُحسب الفاتورة وتحصيلها ضمن مالية هذا العرض">
+      <select value={doc.source_document_id || ''} onChange={(e) => onPick(list.find((x) => x.id === e.target.value) || null)} disabled={disabled}>
+        <option value="">— بدون عرض سعر —</option>
+        {list.map((x) => <option key={x.id} value={x.id}>{x.number} — {x.client_name} — {money(x.total)} د.ب{x.status === 'approved' ? ' (معتمد)' : ''}</option>)}
+      </select>
+    </Field>
+  );
+}
+
+// مالية عرض السعر: القيمة والفواتير والتحصيل والمصروفات والربح (يُحتسب فقط إذا كان العرض معتمداً)
+function QuoteFinance({ doc }) {
+  const { canEdit } = useApp();
+  const [exp, setExp] = useState(null);
+  const st = useLoad(async () => {
+    const [f, ex, inv] = await Promise.all([
+      q(supabase.from('quotation_finance').select('*').eq('quotation_id', doc.id)),
+      q(supabase.from('expenses').select('*').eq('quotation_id', doc.id).order('expense_date', { ascending: false })),
+      q(supabase.from('documents').select('id,number,total,status').eq('type', 'INV').eq('source_document_id', doc.id)),
+    ]);
+    return { f: f[0], ex, inv: inv.filter((x) => x.status !== 'cancelled') };
+  }, [doc.id, doc.status, doc.total]);
+  const d = st.data, f = d?.f;
+  const Row = ({ l, v, b, tone }) => <li><span>{l}</span><b className="num" style={{ fontWeight: b ? 700 : 500, color: tone }}>{money(v)} د.ب</b></li>;
+  return (
+    <div className="card">
+      <div className="card-head"><h2>مالية عرض السعر</h2>{canEdit('finance') && <button className="btn sm" onClick={() => setExp({})}>+ مصروف لهذا العرض</button>}</div>
+      {doc.status === 'approved'
+        ? <p className="note" style={{ marginTop: 0 }}>العرض معتمد، ويُحتسب في أرقام المالية.</p>
+        : <p className="note warn" style={{ marginTop: 0 }}>العرض غير معتمد ({DOC_STATUS[doc.status]})، فلا يُحتسب في أرقام المالية. اضغط «اعتماد العرض» عند موافقة العميل.</p>}
+      {f && (
+        <ul className="list-plain">
+          <Row l="قيمة العرض" v={f.value} />
+          <Row l={`الفواتير الصادرة منه (${f.invoices})`} v={f.invoiced} />
+          <Row l="المحصّل" v={f.collected} tone="var(--ok)" />
+          <Row l="المتبقي على العميل" v={f.receivable} />
+          <Row l={`المصروفات${Number(f.pending_costs) ? ` (منها ${money(f.pending_costs)} قيد الدفع)` : ''}`} v={f.costs} tone="var(--bad)" />
+          <Row l="صافي الربح (المحصّل − المصروفات)" v={f.profit} b />
+          <Row l="الربح المتوقع (القيمة − المصروفات)" v={f.expected_profit} />
+        </ul>
+      )}
+      {d?.inv.length > 0 && <><h3>الفواتير</h3><ul className="list-plain">{d.inv.map((x) => <li key={x.id}><Link to={`/documents/${x.id}`}><span className="num">{x.number}</span></Link><span className="num">{money(x.total)}</span></li>)}</ul></>}
+      {d?.ex.length > 0 && <><h3>المصروفات</h3><ul className="list-plain">{d.ex.map((e) => (
+        <li key={e.id} style={{ cursor: canEdit('finance') ? 'pointer' : 'default' }} onClick={() => canEdit('finance') && setExp(e)}>
+          <span><span className="num">{e.number}</span> — {e.payee || EXPENSE_CATS[e.category]}{e.status === 'pending' && <Badge tone="gold"> {EXPENSE_STATUS.pending}</Badge>}</span><span className="num">{money(e.amount)}</span>
+        </li>))}</ul></>}
+      {exp && <ExpenseForm expense={exp.id ? exp : null} defaults={{ quotation_id: doc.id, project_id: doc.project_id || '' }} onClose={() => setExp(null)} onSaved={() => { setExp(null); st.reload(); }} />}
     </div>
   );
 }

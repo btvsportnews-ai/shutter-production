@@ -11,7 +11,8 @@ export function ExpenseForm({ expense, defaults = {}, onClose, onSaved }) {
   const [run, busy] = useRun();
   const lists = useLoad(async () => {
     const [p, c] = await Promise.all([q(supabase.from('projects').select('id,number,name').order('created_at', { ascending: false })), q(supabase.from('collaborators').select('id,name,specialty').order('name'))]);
-    return { p, c };
+    const qs = (await q(supabase.from('documents').select('id,number,client_name,status,project_id').eq('type', 'PQ').order('created_at', { ascending: false }))).filter((x) => !['cancelled', 'rejected'].includes(x.status) || x.id === f.quotation_id).sort((a, b) => (b.status === 'approved') - (a.status === 'approved'));
+    return { p, c, qs };
   }, []);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = () => run(async () => {
@@ -23,7 +24,7 @@ export function ExpenseForm({ expense, defaults = {}, onClose, onSaved }) {
       await uploadFile(path, file);
       if (f.attachment_path) await removeFile(f.attachment_path);
     }
-    const row = { project_id: f.project_id || null, category: f.category, collaborator_id: f.category === 'collaborator_fee' ? f.collaborator_id : f.collaborator_id || null, amount: num(f.amount), expense_date: f.expense_date, payee: f.payee, payment_method: f.payment_method, description: f.description, attachment_path: path, status: f.status, due_date: f.status === 'pending' ? f.due_date || null : f.due_date || null };
+    const row = { quotation_id: f.quotation_id || null, project_id: f.project_id || null, category: f.category, collaborator_id: f.category === 'collaborator_fee' ? f.collaborator_id : f.collaborator_id || null, amount: num(f.amount), expense_date: f.expense_date, payee: f.payee, payment_method: f.payment_method, description: f.description, attachment_path: path, status: f.status, due_date: f.status === 'pending' ? f.due_date || null : f.due_date || null };
     const r = f.id ? await q(supabase.from('expenses').update(row).eq('id', f.id).select().single()) : await q(supabase.from('expenses').insert(row).select().single());
     onSaved(r);
   }, 'تم حفظ إيصال الصرف.');
@@ -37,6 +38,7 @@ export function ExpenseForm({ expense, defaults = {}, onClose, onSaved }) {
       footer={<><button className="btn pri" onClick={save} disabled={busy}>حفظ</button>{f.id && f.status === 'pending' && expense?.status === 'pending' && <button className="btn dark" onClick={markPaid} disabled={busy}>تم الدفع الآن</button>}<button className="btn" onClick={onClose}>إلغاء</button>{f.id && <ConfirmButton onConfirm={del} />}</>}>
       <div className="grid">
         <Field label="البند"><select value={f.category} onChange={set('category')}>{Object.entries(EXPENSE_CATS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="عرض السعر المرتبط" hint="يُحسب المصروف من تكاليف هذا العرض وربحه"><select value={f.quotation_id || ''} onChange={(e) => { const qq = lists.data?.qs.find((x) => x.id === e.target.value); setF({ ...f, quotation_id: e.target.value, project_id: f.project_id || qq?.project_id || '' }); }}><option value="">— بدون عرض سعر —</option>{(lists.data?.qs || []).map((x) => <option key={x.id} value={x.id}>{x.number} — {x.client_name}{x.status === 'approved' ? ' (معتمد)' : ''}</option>)}</select></Field>
         <Field label="المشروع المرتبط"><select value={f.project_id || ''} onChange={set('project_id')}><option value="">— مصروف عام —</option>{(lists.data?.p || []).map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
         {f.category === 'collaborator_fee' && (
           <Field label="المتعاون *"><select value={f.collaborator_id || ''} onChange={(e) => { const c = lists.data?.c.find((x) => x.id === e.target.value); setF({ ...f, collaborator_id: e.target.value, payee: f.payee || c?.name || '' }); }}><option value="">— اختر —</option>{(lists.data?.c || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
