@@ -299,6 +299,7 @@ export default function DocumentEditor() {
       {type === 'INV' && doc.id && <InvoicePay id={doc.id} canRV={canEdit('doc_RV')} />}
       <div className="editor">
         <div className="editor-form">
+          {type === 'PQ' && <ApprovalCard doc={doc} can={canEdit('doc_PQ') && editable} setStatus={setStatus} busy={busy} />}
           <div className="card">
             <h2>البيانات الأساسية</h2>
             <div className="g2">
@@ -392,8 +393,6 @@ export default function DocumentEditor() {
               <h2>إجراءات</h2>
               <div className="row">
                 {type === 'PQ' && canEdit('doc_PQ') && <>
-                  {doc.status !== 'approved' && <button className="btn sm" onClick={() => setStatus('approved')}>اعتماد العرض</button>}
-                  {doc.status !== 'rejected' && <button className="btn sm" onClick={() => setStatus('rejected')}>مرفوض</button>}
                   {doc.status !== 'expired' && <button className="btn sm" onClick={() => setStatus('expired')}>منتهي الصلاحية</button>}
                 </>}
                 {type === 'PQ' && canEdit('doc_INV') && <Link className="btn sm dark" to={`/documents/new?type=INV&from=${doc.id}`}>تحويل إلى فاتورة</Link>}
@@ -500,6 +499,38 @@ function QuoteFinance({ doc }) {
           <span><span className="num">{e.number}</span> — {e.payee || EXPENSE_CATS[e.category]}{e.status === 'pending' && <Badge tone="gold"> {EXPENSE_STATUS.pending}</Badge>}</span><span className="num">{money(e.amount)}</span>
         </li>))}</ul></>}
       {exp && <ExpenseForm expense={exp.id ? exp : null} defaults={{ quotation_id: doc.id, project_id: doc.project_id || '' }} onClose={() => setExp(null)} onSaved={() => { setExp(null); st.reload(); }} />}
+    </div>
+  );
+}
+
+// اعتماد عرض السعر بشكل واضح: العرض المعتمد فقط يُحتسب في المالية
+const APPROVAL = [
+  ['approved', '✓ معتمد', 'ok'],
+  ['sent', 'بانتظار رد العميل', 'info'],
+  ['rejected', '✗ مرفوض', 'bad'],
+  ['expired', 'منتهي الصلاحية', 'warn'],
+];
+function ApprovalCard({ doc, can, setStatus, busy }) {
+  const s = doc.status;
+  const tone = { approved: 'ok', rejected: 'bad', cancelled: 'bad', expired: 'warn', sent: 'info' }[s] || '';
+  return (
+    <div className={`card approval ${tone}`}>
+      <div className="approval-head">
+        <div>
+          <h2 style={{ margin: 0 }}>اعتماد العرض</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 14 }}>العرض <b>المعتمد</b> فقط يُحتسب في المالية. المرفوض والمنتهي والملغى لا يُحتسب.</p>
+        </div>
+        <span className={`approval-state ${tone}`}>{s === 'approved' ? '✓ ' : ''}{DOC_STATUS[s]}</span>
+      </div>
+      {!doc.id ? <p className="note" style={{ margin: '12px 0 0' }}>احفظ العرض أولاً، ثم اعتمده من هنا.</p>
+        : s === 'cancelled' ? <p className="note warn" style={{ margin: '12px 0 0' }}>العرض ملغى. لإرجاعه استخدم «إرجاع الإلغاء» من قسم الإجراءات.</p>
+          : (
+            <div className="approval-btns" role="radiogroup" aria-label="حالة اعتماد العرض">
+              {APPROVAL.map(([k, l, t]) => (
+                <button key={k} type="button" role="radio" aria-checked={s === k} className={`ap-btn ${t}${s === k ? ' on' : ''}`} disabled={!can || busy || s === k} onClick={() => setStatus(k)}>{l}</button>
+              ))}
+            </div>
+          )}
     </div>
   );
 }

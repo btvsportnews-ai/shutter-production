@@ -273,3 +273,23 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--dark
 /* طلب المستحقات (كشف حساب) */
 .dtb tr.soa td{font-size:11px;padding:9px 3px;height:auto;line-height:1.35}
 .dtb tr.soah th{font-size:11.5px;padding:8px 3px;line-height:1.25}
+
+/* اعتماد عرض السعر */
+.card.approval{border:2px solid var(--line)}
+.card.approval.ok{border-color:var(--ok);background:linear-gradient(0deg,#fff,var(--okbg))}
+.card.approval.bad{border-color:#e7b3ae}
+.card.approval.warn{border-color:#f0d08a}
+.card.approval.info{border-color:#b9cdea}
+.approval-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.approval-state{font-weight:700;font-size:15px;padding:6px 14px;border-radius:999px;background:var(--field);color:var(--mute);white-space:nowrap}
+.approval-state.ok{background:var(--ok);color:#fff}.approval-state.bad{background:var(--badbg);color:var(--bad)}.approval-state.warn{background:var(--warnbg);color:var(--warn)}.approval-state.info{background:var(--infobg);color:var(--info)}
+.approval-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
+@media(max-width:700px){.approval-btns{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ap-btn{min-height:48px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font:inherit;font-weight:700;font-size:15px;cursor:pointer;color:var(--ink)}
+.ap-btn:hover:not(:disabled){border-color:var(--ink)}
+.ap-btn:disabled{cursor:default}
+.ap-btn.ok.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.ap-btn.bad.on{background:var(--bad);border-color:var(--bad);color:#fff}
+.ap-btn.warn.on{background:var(--warn);border-color:var(--warn);color:#fff}
+.ap-btn.info.on{background:var(--info);border-color:var(--info);color:#fff}
+.ap-btn.ok:not(.on){color:var(--ok);border-color:#9fd0b6}
