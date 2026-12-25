@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../lib/auth';
 import { supabase, q, uploadFile, openFile, removeFile } from '../lib/supabase';
-import { Page, Field, useRun, useLoad, Badge, ConfirmButton, useToast } from '../components/ui';
+import { Page, Field, useRun, useLoad, Badge, ConfirmButton, useToast, Modal, Loader } from '../components/ui';
 import { ExpenseForm } from './Receipts';
 import { DOC_TYPES, DOC_STATUS, PAY_METHODS, PAY_TYPES, PAYMENT_STATUS, EXPENSE_CATS, EXPENSE_STATUS, money, num, today, uiDate, safeFileName } from '../lib/format';
 import { buildDocument, docTotal } from '../docs/render';
@@ -329,6 +329,7 @@ export default function DocumentEditor() {
               <Field label="المشروع المرتبط"><select value={doc.project_id || ''} onChange={(e) => pickProject(e.target.value || null)} disabled={dis}><option value="">— بدون مشروع —</option>{clientProjects.map((p) => <option key={p.id} value={p.id}>{p.number} — {p.name}</option>)}</select></Field>
             )}
             {type === 'INV' && <QuoteLink doc={doc} disabled={dis} onPick={(x) => setDoc((d) => ({ ...d, source_document_id: x?.id || null, project_id: d.project_id || x?.project_id || null }))} />}
+            {type === 'INV' && doc.source_document_id && <QuoteHasInvoice doc={doc} />}
           </div>
 
           {type === 'RV' ? (
@@ -395,7 +396,7 @@ export default function DocumentEditor() {
                 {type === 'PQ' && canEdit('doc_PQ') && <>
                   {doc.status !== 'expired' && <button className="btn sm" onClick={() => setStatus('expired')}>منتهي الصلاحية</button>}
                 </>}
-                {type === 'PQ' && canEdit('doc_INV') && <Link className="btn sm dark" to={`/documents/new?type=INV&from=${doc.id}`}>تحويل إلى فاتورة</Link>}
+                {type === 'PQ' && canView('doc_INV') && <QuoteInvoice doc={doc} canLink={canEdit('doc_INV')} />}
                 {['PQ', 'INV'].includes(type) && canEdit('doc_DN') && <Link className="btn sm" to={`/documents/new?type=DN&from=${doc.id}`}>إنشاء إشعار تسليم</Link>}
                 {type === 'INV' && canEdit('doc_RV') && <Link className="btn sm dark" to={`/documents/new?type=RV&invoice=${doc.id}`}>تسجيل دفعة (سند قبض)</Link>}
                 {canEdit('doc_' + type) && <Link className="btn sm" to={`/documents/new?type=${type}&from=${doc.id}`}>نسخ كمستند جديد</Link>}
@@ -533,4 +534,78 @@ function ApprovalCard({ doc, can, setStatus, busy }) {
           )}
     </div>
   );
+}
+
+// فاتورة واحدة لكل عرض سعر: يعرض الفاتورة المرتبطة، أو يحوّل العرض إلى فاتورة، أو يربط فاتورة موجودة (تحلّ محل القديمة)
+function QuoteInvoice({ doc, canLink }) {
+  const [open, setOpen] = useState(false);
+  const st = useLoad(() => q(supabase.from('documents').select('id,number,total,status').eq('type', 'INV').eq('source_document_id', doc.id)).then((r) => r.filter((x) => x.status !== 'cancelled')), [doc.id, open]);
+  const inv = st.data?.[0];
+  return (
+    <>
+      {inv
+        ? <Link className="btn sm dark" to={`/documents/${inv.id}`}>الفاتورة المرتبطة: <span className="num">{inv.number}</span></Link>
+        : canLink && <Link className="btn sm dark" to={`/documents/new?type=INV&from=${doc.id}`}>تحويل إلى فاتورة</Link>}
+      {canLink && <button className="btn sm" onClick={() => setOpen(true)}>{inv ? 'استبدال بفاتورة أخرى' : 'ربط فاتورة موجودة'}</button>}
+      {open && <LinkInvoice doc={doc} current={inv} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function LinkInvoice({ doc, current, onClose }) {
+  const [run, busy] = useRun();
+  const [search, setSearch] = useState('');
+  const st = useLoad(async () => {
+    const [inv, pqs] = await Promise.all([
+      q(supabase.from('documents').select('id,number,doc_date,client_id,client_name,total,status,source_document_id,project_id').eq('type', 'INV').order('doc_date', { ascending: false })),
+      q(supabase.from('documents').select('id,number').eq('type', 'PQ')),
+    ]);
+    const pm = Object.fromEntries(pqs.map((x) => [x.id, x.number]));
+    return inv.filter((x) => x.status !== 'cancelled' && x.id !== current?.id).map((x) => ({ ...x, pq: pm[x.source_document_id] }));
+  }, []);
+  const same = (x) => (doc.client_id && x.client_id === doc.client_id) || (x.client_name || '').trim() === (doc.client_name || '').trim();
+  const match = (x) => Math.abs(Number(x.total) - Number(doc.total)) < 0.0005;
+  const s = search.trim().toLowerCase();
+  const rows = (st.data || []).filter((x) => !s || `${x.number} ${x.client_name}`.toLowerCase().includes(s))
+    .sort((a, b) => (same(b) + match(b)) - (same(a) + match(a)));
+  const link = (x) => run(async () => {
+    const upd = { source_document_id: doc.id };
+    if (!x.project_id && doc.project_id) upd.project_id = doc.project_id;
+    if (!x.client_id && doc.client_id) upd.client_id = doc.client_id;
+    await q(supabase.from('documents').update(upd).eq('id', x.id));
+    onClose();
+  }, current ? `تم ربط ${x.number} بدلاً من ${current.number}.` : `تم ربط الفاتورة ${x.number} بالعرض.`);
+  return (
+    <Modal wide title={`ربط فاتورة بالعرض ${doc.number}`} onClose={onClose} footer={<button className="btn" onClick={onClose}>إغلاق</button>}>
+      <p className="note" style={{ marginTop: 0 }}>لكل عرض سعر فاتورة واحدة فقط.{current ? <> الفاتورة المرتبطة حالياً <b className="num">{current.number}</b> سيُفك ربطها (ولا تُحذف) وتحلّ الفاتورة التي تختارها مكانها.</> : ' اختر الفاتورة التي صدرت لهذا العرض بدلاً من إنشاء فاتورة جديدة.'}</p>
+      <Field label="بحث"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="رقم الفاتورة أو اسم العميل" /></Field>
+      <Loader state={st}>
+        {rows.length ? (
+          <div className="table-wrap" style={{ marginTop: 10 }}>
+            <table className="tbl">
+              <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>العميل</th><th className="n">المبلغ</th><th>مرتبطة حالياً بـ</th><th /></tr></thead>
+              <tbody>{rows.map((x) => (
+                <tr key={x.id}>
+                  <td data-l="الفاتورة"><span className="num">{x.number}</span>{same(x) && match(x) && <> <Badge tone="ok">مطابقة</Badge></>}</td>
+                  <td data-l="التاريخ">{uiDate(x.doc_date)}</td>
+                  <td data-l="العميل">{x.client_name}</td>
+                  <td className="n" data-l="المبلغ">{money(x.total)}</td>
+                  <td data-l="مرتبطة بـ">{x.pq ? <span className="num">{x.pq}</span> : '—'}</td>
+                  <td><button className="btn sm pri" disabled={busy} onClick={() => link(x)}>ربط</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="muted">لا توجد فواتير أخرى.</p>}
+      </Loader>
+    </Modal>
+  );
+}
+
+// تنبيه في الفاتورة: العرض المختار له فاتورة أخرى، وحفظ هذه سيستبدلها
+function QuoteHasInvoice({ doc }) {
+  const st = useLoad(() => q(supabase.from('documents').select('id,number,status').eq('type', 'INV').eq('source_document_id', doc.source_document_id)).then((r) => r.filter((x) => x.status !== 'cancelled' && x.id !== doc.id)), [doc.source_document_id, doc.id]);
+  const other = st.data?.[0];
+  if (!other) return null;
+  return <p className="note warn" style={{ margin: '0 0 12px' }}>هذا العرض مرتبط بالفاتورة <Link to={`/documents/${other.id}`}><b className="num">{other.number}</b></Link>. لكل عرض فاتورة واحدة، فإذا حفظت هذه الفاتورة ستحلّ محلها في الربط (ولا تُحذف القديمة). إن كانت القديمة هي الصحيحة فافتحها بدلاً من إنشاء فاتورة جديدة.</p>;
 }
